@@ -1,4 +1,4 @@
-import { api, type DeckBox, type Item } from './api';
+import { api, SHOWCASE_CACHE, writeSeq, type DeckBox, type Item } from './api';
 import { CARD_H, CARD_W } from './card';
 import { deckDieline, seedOf } from './deckart';
 import { safeHex, type Drop } from './types';
@@ -29,9 +29,14 @@ export async function ensureArt(d: Drop) {
   return d;
 }
 
-/** Mostruário: caixas publicadas e cartas soltas (fora de qualquer caixa). */
-export async function loadShowcase(): Promise<Thing[]> {
-  const [boxes, loose, all] = await Promise.all([api.boxes(true), api.items({ loose: true }), api.items()]);
+type Raw = [DeckBox[], Item[], Item[]];
+const CACHE = SHOWCASE_CACHE;
+const readCache = (): string | null => { try { return localStorage.getItem(CACHE); } catch { return null; } };
+const writeCache = (v: string) => { try { localStorage.setItem(CACHE, v); } catch { /* modo privado ou cheio */ } };
+/** Dados novos que chegaram depois da última vitrine montada: a próxima montagem usa sem esperar a rede. */
+let primed: { things: Thing[]; seq: number } | null = null;
+
+function toThings([boxes, loose, all]: Raw): Thing[] {
   const inBox = new Map<string, number>();
   for (const i of all) if (i.deckBoxId) inBox.set(i.deckBoxId, (inBox.get(i.deckBoxId) ?? 0) + i.quantity);
   const things: Thing[] = boxes.filter((b) => b.published).map((b) => ({
@@ -43,4 +48,33 @@ export async function loadShowcase(): Promise<Thing[]> {
     w: CARD_W * 10, h: CARD_H * 10, d: 1, item: i,
   });
   return things;
+}
+
+const fetchRaw = () => Promise.all([api.boxes(true), api.items({ loose: true }), api.items()]);
+
+/**
+ * Mostruário: caixas publicadas e cartas soltas (fora de qualquer caixa).
+ * Abre na hora com a última vitrine guardada neste navegador e confere a API por trás;
+ * se algo mudou, guarda e chama `onFresh` (a página decide se remonta já ou só na próxima visita).
+ * Sem vitrine guardada (primeira visita), espera a API.
+ */
+export async function loadShowcase(onFresh?: () => void): Promise<Thing[]> {
+  if (primed) { const p = primed; primed = null; if (p.seq === writeSeq) return p.things; }
+  const cached = readCache();
+  let fromCache: Thing[] | null = null;
+  if (cached) { try { fromCache = toThings(JSON.parse(cached) as Raw); } catch { fromCache = null; } }
+  if (!fromCache) {
+    const raw = await fetchRaw();
+    writeCache(JSON.stringify(raw));
+    return toThings(raw);
+  }
+  const seq = writeSeq;
+  void fetchRaw().then((raw) => {
+    const v = JSON.stringify(raw);
+    if (v === cached || seq !== writeSeq) return;
+    writeCache(v);
+    primed = { things: toThings(raw), seq };
+    onFresh?.();
+  }, () => { /* servidor fora: fica a vitrine guardada */ });
+  return fromCache;
 }

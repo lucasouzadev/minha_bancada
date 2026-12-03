@@ -104,6 +104,17 @@ test.describe('Painel: caixas @flow', () => {
     void errors;
   });
 
+  test('depois de gravar no painel a bancada não mostra a vitrine guardada antiga', async ({ page, errors }) => {
+    await openAcervo(page, '/', 6);
+    await page.goto('/admin');
+    await row(page, 'Trovão').getByTestId('box-more').click();
+    await dialog(page).getByTestId('toggle-published').click();
+    await expect(row(page, 'Trovão').locator('.badge')).toHaveText('Rascunho');
+    await openAcervo(page, '/', 5);
+    await expect(slot(page, 'trovao')).toHaveCount(0);
+    void errors;
+  });
+
   test('caixa que não existe mostra aviso e volta ao painel', async ({ page, errors }) => {
     await page.goto('/admin/caixa/nao-existe');
     await expect(page.getByRole('heading', { name: 'Caixa não encontrada' })).toBeVisible();

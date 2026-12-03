@@ -127,6 +127,33 @@ test.describe('Acervo — funções @flow', () => {
     await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 60_000 });
   });
 
+  test('segunda visita abre na hora com a vitrine guardada e atualiza quando a API responde', async ({ page, api, errors }) => {
+    await openAcervo(page);
+    api.boxes.find((b) => b.slug === 'jardim')!.name = 'Jardim Novo';
+    let release!: () => void;
+    const gate = new Promise<void>((ok) => { release = ok; });
+    await page.route(/deck-boxes\?published=true/, async (r) => { await gate; await r.fallback(); });
+    await page.reload();
+    // a API ainda não respondeu, mas a bancada já está montada com o que veio na visita anterior
+    await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 15_000 });
+    await expect(slot(page, 'jardim')).toHaveAttribute('aria-label', 'Caixa Jardim');
+    await page.waitForTimeout(4000);
+    await expect(page.getByText('Acordando o servidor')).toHaveCount(0);
+    release();
+    await expect(slot(page, 'jardim')).toHaveAttribute('aria-label', 'Caixa Jardim Novo', { timeout: 30_000 });
+    await expect(page.getByTestId('slot')).toHaveCount(6);
+    void errors;
+  });
+
+  test('servidor fora com vitrine guardada: a bancada continua aberta', async ({ page, errors }) => {
+    await openAcervo(page);
+    await page.route('https://api.test/api/**', (r) => r.abort());
+    await page.reload();
+    await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 15_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    void errors;
+  });
+
   test('botão Abrir alterna a tampa', async ({ page, errors }) => {
     await openAcervo(page);
     await openBox(page, 'jardim');

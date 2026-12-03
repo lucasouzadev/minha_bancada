@@ -44,7 +44,18 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   root.append(shell);
   { const c = colsOf(shell); const n = c >= 6 ? c : c * 2; for (let i = 0; i < n; i += c) shellRows.append(h('div', { class: 'row' }, ...Array.from({ length: c }, () => h('div', { class: 'slot' })))); }
   const wakeT = setTimeout(() => { wake.hidden = false; }, 3500);
-  const things = await loadShowcase().finally(() => { clearTimeout(wakeT); shell.remove(); });
+  // dados novos chegando depois de abrir com a vitrine guardada: remonta se ninguém está com uma caixa aberta
+  // (ou se o endereço aponta para algo que a vitrine guardada ainda não tinha); senão ficam para a próxima visita
+  const onFresh = () => {
+    let restart = true;
+    try {
+      const m = location.pathname.match(/^\/(c|carta)\/([^/]+)/);
+      const missing = m && !find(m[1] === 'c' ? 'box' : 'card', decodeURIComponent(m[2]));
+      restart = !current || !!missing;
+    } catch { /* a página ainda está montando */ }
+    if (restart) dispatchEvent(new Event('bancada:stale'));
+  };
+  const things = await loadShowcase(onFresh).finally(() => { clearTimeout(wakeT); shell.remove(); });
   const nBoxes = things.filter((t) => t.kind === 'box').length, nCards = things.length - nBoxes;
 
   /* ---------- DOM ---------- */

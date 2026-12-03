@@ -37,6 +37,8 @@ async function route() {
   if (my !== seq) next.cleanup(); else page = next;
 }
 addEventListener('popstate', route);
+// a vitrine abriu com dados guardados e a API trouxe novidade: monta de novo a bancada
+addEventListener('bancada:stale', () => { if (kind === 'acervo') { kind = ''; void route(); } });
 document.addEventListener('click', (e) => {
   const a = (e.target as HTMLElement).closest('a[data-link]') as HTMLAnchorElement | null;
   if (a && !e.metaKey && !e.ctrlKey) { e.preventDefault(); go(a.getAttribute('href')!); }

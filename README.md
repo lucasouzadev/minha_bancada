@@ -10,6 +10,8 @@ Mostruário da minha coleção de cartas Pokémon: as caixas de deck aparecem em
 Filtros por tipo (caixas, cartas) e por etiqueta. Abrir uma caixa mostra a caixa em 3D, as cartas guardadas nela, o valor (Cardmarket em EUR e TCGplayer em USD) com a variação dos últimos dias, e a ficha técnica.
 A arte das caixas é gerada a partir das medidas, das cores e do acabamento; as cartas usam as imagens do TCGdex.
 
+A bancada pública abre na hora a partir da segunda visita: a última vitrine fica guardada no navegador e a API é conferida por trás (se algo mudou, a bancada remonta). Qualquer gravação no painel apaga essa cópia. Só a primeira visita, com o servidor dormindo, mostra o aviso "Acordando o servidor".
+
 ## Painel (`/admin`)
 
 Pede a **chave de admin** do servidor (a mesma do `ADMIN_KEY` da API). Ela fica guardada só neste navegador e é mandada no cabeçalho `X-Admin-Key` em cada gravação; nunca vai para o código nem para variáveis do front. "Sair" apaga a chave do navegador.

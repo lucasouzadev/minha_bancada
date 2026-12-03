@@ -40,6 +40,12 @@ const KEY = 'minha-bancada.admin-key';
 export const adminKey = () => { try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; } };
 export const setAdminKey = (k: string) => { try { if (k) localStorage.setItem(KEY, k); else localStorage.removeItem(KEY); } catch { /* modo privado */ } };
 
+/* ---------- vitrine guardada (abre a bancada na hora enquanto o servidor acorda) ---------- */
+export const SHOWCASE_CACHE = 'minha-bancada.vitrine.v1';
+/** Conta as gravações desta aba: vitrine montada antes de uma gravação não vale mais. */
+export let writeSeq = 0;
+function forgetShowcase() { writeSeq++; try { localStorage.removeItem(SHOWCASE_CACHE); } catch { /* modo privado */ } }
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -57,6 +63,7 @@ async function call<T>(path: string, init: RequestInit & { admin?: boolean } = {
   } catch {
     throw new ApiError(0, 'O servidor não respondeu.');
   } finally { clearTimeout(timer); }
+  if (r.ok && init.method && init.method !== 'GET') forgetShowcase();
   if (r.status === 204) return undefined as T;
   const body = await r.json().catch(() => null);
   if (!r.ok) {
