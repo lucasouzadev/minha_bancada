@@ -8,18 +8,17 @@ let page: Page | undefined, kind = '', seq = 0;
 
 export function go(path: string) { history.pushState({}, '', path); route(); }
 
-/** /admin = painel com todos os drops · /admin/novo = criar · /admin/:id = editar · resto = acervo público. */
+/** /admin = painel (caixas e cartas) · /admin/caixa/nova · /admin/caixa/:slug · resto = bancada pública. */
 async function route() {
-  const [, top, sub] = location.pathname.split('/');
-  const k = top === 'admin' ? (sub ? 'editor' : 'hub') : 'acervo';
+  const [, top, ...sub] = location.pathname.split('/').filter((p, i) => i === 0 || p);
+  const k = top === 'admin' ? `admin:${sub.join('/')}` : 'acervo';
   if (page && kind === k && page.sync) { page.sync(); return; }
   page?.cleanup(); page = undefined; root.replaceChildren(); kind = k;
   const my = ++seq;
-  // painel e editor só baixam o próprio código quando alguém entra em /admin
+  // o painel só baixa o próprio código quando alguém entra em /admin
   let next: Page;
   try {
-  if (k === 'hub') { const { hubPage } = await import('./pages/hub'); const c = await hubPage(root); next = { cleanup: () => c && c() }; }
-  else if (k === 'editor') { const { adminPage } = await import('./pages/admin'); const c = await adminPage(root, sub === 'novo' ? undefined : sub); next = { cleanup: () => c && c() }; }
+  if (top === 'admin') { const { adminPage } = await import('./pages/admin'); next = { cleanup: await adminPage(root, sub) }; }
   else next = await acervoPage(root);
   } catch (e) {
     // rede caiu, servidor fora ou código novo publicado (chunk antigo sumiu): explica e oferece tentar de novo
@@ -38,6 +37,8 @@ async function route() {
   if (my !== seq) next.cleanup(); else page = next;
 }
 addEventListener('popstate', route);
+// a vitrine abriu com dados guardados e a API trouxe novidade: monta de novo a bancada
+addEventListener('bancada:stale', () => { if (kind === 'acervo') { kind = ''; void route(); } });
 document.addEventListener('click', (e) => {
   const a = (e.target as HTMLElement).closest('a[data-link]') as HTMLAnchorElement | null;
   if (a && !e.metaKey && !e.ctrlKey) { e.preventDefault(); go(a.getAttribute('href')!); }

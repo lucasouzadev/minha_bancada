@@ -33,7 +33,7 @@ export function zoomable(host: HTMLElement, el: HTMLElement, opts: { max?: numbe
     host.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) { pinch = { d: dist(), s }; down = null; }
-    else if (pts.size === 1) down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+    else if (pts.size === 1) down = { x: e.clientX, y: e.clientY, t: e.timeStamp, moved: false };
   });
   host.addEventListener('pointermove', (e) => {
     const p = pts.get(e.pointerId); if (!p) return;
@@ -50,8 +50,9 @@ export function zoomable(host: HTMLElement, el: HTMLElement, opts: { max?: numbe
     down = null;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (e.type === 'pointerup' && s <= 1.02 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { opts.onSwipe?.(dx < 0 ? 1 : -1); return; }
-    if (e.type === 'pointerup' && !d.moved && performance.now() - d.t < 300) {
-      const now = performance.now();
+    // tempos do próprio evento: com a tela ocupada (3D, arte sendo gerada) o handler pode rodar atrasado
+    if (e.type === 'pointerup' && !d.moved && e.timeStamp - d.t < 300) {
+      const now = e.timeStamp;
       // toque simples só "vale" depois de 320 ms sem segundo toque (senão é toque duplo = zoom)
       if (now - lastTap < 320) { lastTap = 0; clearTimeout(tapT); setScale(s > 1.02 ? 1 : 2.5); apply(true); }
       else { lastTap = now; clearTimeout(tapT); tapT = window.setTimeout(() => opts.onTap?.(), 330); }

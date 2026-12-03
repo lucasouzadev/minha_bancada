@@ -1,19 +1,21 @@
 import * as THREE from 'three';
 import { Spring } from '../anim';
+import { api, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
 import { buildTextures, templateCanvas } from '../art';
 import { buildBox, type BuiltBox } from '../box';
-import { collectionUrl, getOwned, toggleOwned } from '../collection';
-import { listDrops } from '../db';
+import { buildCard, safeImage } from '../card';
+import { deckInside, lookOf } from '../deck';
 import { GL } from '../gl';
 import { dielineRects } from '../layout';
-import { FACES, STATUS_LABEL, safeHex, safeUrl, type Drop, type Face } from '../types';
+import { ensureArt, KIND_TAG, loadShowcase, pathOf, type Thing } from '../showcase';
+import { FACES, safeHex, type Drop, type Face } from '../types';
 import { zoomable, type Zoom } from '../zoom';
-import { announce, fmtDate, h, icon, reducedMotion, share, toast, usingKeyboard } from '../ui';
+import { announce, h, icon, reducedMotion, share, usingKeyboard } from '../ui';
 
 export interface Page { cleanup(): void; sync?(): void }
 
 type Tex = Awaited<ReturnType<typeof buildTextures>>;
-interface Slot { drop: Drop; el: HTMLButtonElement; box?: BuiltBox; tex?: Tex; intro?: number; lift: Spring }
+interface Slot { it: Thing; el: HTMLButtonElement; box?: BuiltBox; tex?: Tex; intro?: number; lift: Spring }
 
 const SHELF_POSE = { rx: 0.1, ry: -0.4 };
 const easeOut = (t: number) => 1 - Math.pow(1 - Math.min(1, t), 3);
@@ -26,19 +28,35 @@ const canvasUrl = (c: HTMLCanvasElement) => new Promise<string>((res) => c.toBlo
 const FINISH: Record<Drop['finish'], string> = { matte: 'Fosco', satin: 'Acetinado', gloss: 'Brilho (verniz)' };
 /** Número de colunas da prateleira definido no CSS para a tela atual. */
 const colsOf = (el: Element) => Math.max(1, parseInt(getComputedStyle(el).getPropertyValue('--cols')) || 3);
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const LANG: Record<string, string> = { pt: 'Português', en: 'Inglês', ja: 'Japonês', es: 'Espanhol', fr: 'Francês', de: 'Alemão', it: 'Italiano', ko: 'Coreano', zh: 'Chinês' };
+const langName = (l: string) => LANG[l.slice(0, 2)] ?? l.toUpperCase();
+const fmtDay = (iso: string) => new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', '');
+/** Miniatura da TCGdex (low.webp) no lugar da imagem grande, só para listas. */
+const thumbOf = (u: string | null) => safeImage(u)?.replace(/\/high\.(webp|png|jpg)$/, '/low.$1') ?? null;
 
 export async function acervoPage(root: HTMLElement): Promise<Page> {
-  const q = new URLSearchParams(location.search).get('c');
-  const isShared = q !== null;
-  const owned: Set<string> = isShared ? new Set(q!.split(',').filter(Boolean).slice(0, 500).map((x) => x.slice(0, 120))) : getOwned();
-  // casca imediata (cabeçalho + esqueletos) enquanto a lista de drops chega
+  // casca imediata (cabeçalho + esqueletos) enquanto a coleção chega
   const shellRows = h('div', { class: 'rows' });
+  const wake = h('p', { class: 'wake', role: 'status', hidden: true }, 'Acordando o servidor… a primeira visita do dia pode levar até um minuto.');
   const shell = h('div', { class: 'acervo', 'aria-busy': 'true' },
-    h('header', { class: 'top' }, h('div', { class: 'brand' }, h('h1', {}, isShared ? 'Coleção' : 'Acervo')), h('i', { class: 'ico' })), shellRows);
+    h('header', { class: 'top' }, h('div', { class: 'brand' }, h('h1', {}, 'Bancada')), h('i', { class: 'ico' })), shellRows, wake);
   root.append(shell);
   { const c = colsOf(shell); const n = c >= 6 ? c : c * 2; for (let i = 0; i < n; i += c) shellRows.append(h('div', { class: 'row' }, ...Array.from({ length: c }, () => h('div', { class: 'slot' })))); }
-  const drops = (await listDrops(true)).filter((d) => d.published);
-  shell.remove();
+  const wakeT = setTimeout(() => { wake.hidden = false; }, 3500);
+  // dados novos chegando depois de abrir com a vitrine guardada: remonta se ninguém está com uma caixa aberta
+  // (ou se o endereço aponta para algo que a vitrine guardada ainda não tinha); senão ficam para a próxima visita
+  const onFresh = () => {
+    let restart = true;
+    try {
+      const m = location.pathname.match(/^\/(c|carta)\/([^/]+)/);
+      const missing = m && !find(m[1] === 'c' ? 'box' : 'card', decodeURIComponent(m[2]));
+      restart = !current || !!missing;
+    } catch { /* a página ainda está montando */ }
+    if (restart) dispatchEvent(new Event('bancada:stale'));
+  };
+  const things = await loadShowcase(onFresh).finally(() => { clearTimeout(wakeT); shell.remove(); });
+  const nBoxes = things.filter((t) => t.kind === 'box').length, nCards = things.length - nBoxes;
 
   /* ---------- DOM ---------- */
   const calm = reducedMotion();
@@ -46,16 +64,16 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const heroCanvas = h('canvas', { class: 'gl hero-gl', 'aria-hidden': 'true' });
   const veil = h('div', { class: 'veil' });
   const count = h('span', { class: 'count', 'data-testid': 'count' });
-  const rowsEl = h('main', { class: 'rows', ariaLabel: isShared ? 'Coleção' : 'Prateleira de caixas' });
+  const rowsEl = h('main', { class: 'rows', ariaLabel: 'Prateleira de caixas e cartas' });
 
-  const slots: Slot[] = drops.map((d) => ({
-    drop: d, lift: new Spring(0, 260, 22),
-    el: h('button', { class: 'slot', ariaLabel: d.name, ariaBusy: 'true', 'data-testid': 'slot', 'data-slug': d.slug, 'data-tip': d.name }),
+  const slots: Slot[] = things.map((it) => ({
+    it, lift: new Spring(0, 260, 22),
+    el: h('button', { class: `slot ${it.kind}`, ariaLabel: `${it.kind === 'box' ? 'Caixa' : 'Carta'} ${it.name}`, ariaBusy: 'true', 'data-testid': 'slot', 'data-kind': it.kind, 'data-slug': it.key, 'data-tip': it.name }),
   }));
   /** Colunas vêm do CSS (--cols por classe de tela); cada fileira é uma tábua. Reagrupa só quando muda. */
   let cols = 0;
   let tagSel = '';   // '' = todas as caixas
-  const shown = () => (tagSel ? slots.filter((s) => s.drop.tags.includes(tagSel)) : slots);
+  const shown = () => (tagSel ? slots.filter((s) => s.it.tags.includes(tagSel)) : slots);
   function groupRows(force = false) {
     const vis = shown();
     const c = Math.max(1, Math.min(colsOf(acervoEl), vis.length || 1));
@@ -69,15 +87,15 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     focused?.el.focus({ preventScroll: true });
   }
 
-  const ownBtn = h('button', { class: 'ico', ariaLabel: 'Tenho esta caixa', ariaPressed: 'false', 'data-tip': 'Tenho esta caixa' }, icon('mark'));
   const shareBtn = h('button', { class: 'ico', ariaLabel: 'Compartilhar', 'data-tip': 'Compartilhar' }, icon('share'), icon('check'));
   const closeBtn = h('button', { class: 'ico', ariaLabel: 'Fechar', 'data-tip': 'Fechar · Esc' }, icon('close'));
   const openBtn = h('button', { class: 'pill', 'data-testid': 'lid', ariaLabel: 'Abrir tampa' }, 'Abrir');
   const titleEl = h('h2', { class: 'title', id: 'sheet-title' });
   const metaEl = h('p', { class: 'meta' });
-  const taglineEl = h('p', { class: 'tagline', hidden: true });
-  const itemsEl = h('ul', { class: 'items', ariaLabel: 'Dentro da caixa' });
-  const itemsBox = h('section', { class: 'sec' }, h('p', { class: 'eyebrow' }, 'Dentro da caixa'), itemsEl);
+  const itemsEl = h('ul', { class: 'cards', ariaLabel: 'Cartas na caixa', 'data-testid': 'box-cards' });
+  const itemsBox = h('section', { class: 'sec' }, h('p', { class: 'eyebrow' }, 'Cartas na caixa'), itemsEl);
+  const valueEl = h('div', { class: 'value', 'data-testid': 'value' });
+  const valueBox = h('section', { class: 'sec', ariaLabel: 'Valor estimado' }, h('p', { class: 'eyebrow' }, 'Valor estimado'), valueEl);
   // ficha técnica: só aparece no painel lateral de telas grandes (o CSS esconde no resto)
   const specsEl = h('dl', { class: 'specs' });
   const fichaEl = h('section', { class: 'sec ficha', ariaLabel: 'Ficha técnica' }, h('p', { class: 'eyebrow' }, 'Ficha técnica'), specsEl);
@@ -85,8 +103,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const conceptMore = h('button', { class: 'txt sm', type: 'button', ariaExpanded: 'false', onclick: () => {
     const open = conceptEl.classList.toggle('open'); conceptMore.ariaExpanded = String(open); conceptMore.textContent = open ? 'Ler menos' : 'Ler mais';
   } }, 'Ler mais');
-  const aboutBox = h('section', { class: 'sec', hidden: true, ariaLabel: 'Sobre o drop' }, h('p', { class: 'eyebrow' }, 'Sobre'), conceptEl, conceptMore);
-  const storeLink = h('a', { class: 'ghost store-link', target: '_blank', rel: 'noopener noreferrer', hidden: true, 'data-testid': 'store-link' }, icon('external', 18), 'Ver na loja');
+  const aboutLabel = h('p', { class: 'eyebrow' }, 'Sobre');
+  const aboutBox = h('section', { class: 'sec', hidden: true, ariaLabel: 'Sobre' }, aboutLabel, conceptEl, conceptMore);
   // alternar recolhida/aberta: um botão acessível; o cabeçalho inteiro também arrasta
   const grab = h('button', { class: 'ico sh-toggle', type: 'button', ariaLabel: 'Recolher detalhes', ariaExpanded: 'true', 'data-testid': 'grab', 'data-tip': 'Recolher' }, icon('chev'));
   const peekTab = h('button', { class: 'peek-tab', type: 'button', hidden: true, 'data-testid': 'peek-tab' }, icon('chev'), 'Detalhes');
@@ -97,8 +115,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     h('span', { class: 'sh-handle', 'aria-hidden': 'true' }),
     h('div', { class: 'sh-row' }, h('div', { class: 'sh-tt' }, titleEl, metaEl), h('div', { class: 'pill-ctl' }, grab, h('span', { class: 'pill-sep', 'aria-hidden': 'true' }), closeBtn)),
     modes);
-  const body = h('div', { class: 'sh-body' }, taglineEl, aboutBox, itemsBox, fichaEl, storeLink);
-  const foot = h('div', { class: 'sh-foot' }, isShared ? null : ownBtn, shareBtn);
+  const body = h('div', { class: 'sh-body', tabIndex: 0, role: 'region', ariaLabel: 'Detalhes' }, valueBox, aboutBox, itemsBox, fichaEl);
+  const foot = h('div', { class: 'sh-foot' }, shareBtn);
   const sheet = h('section', { class: 'sheet', 'data-testid': 'sheet', role: 'dialog', 'aria-labelledby': 'sheet-title', tabIndex: -1 }, head, body, foot, openBtn);
   openBtn.classList.add('lid-fab');   // "Abrir" fica acima da folha (só no modo Caixa, com a folha aberta)
   /* ---------- espaço da caixa: folha some, sobra a caixa com zoom, tampa e fundo ---------- */
@@ -112,17 +130,10 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   boxBar.inert = true;
   sheet.inert = true;
 
-  const shareCol = h('button', { class: 'ico', ariaLabel: 'Compartilhar coleção', 'data-tip': 'Compartilhar coleção', 'data-testid': 'share-collection', onclick: async () => {
-    if (!isShared && !countOwned()) { toast('Marque as caixas que você tem para compartilhar a coleção.'); return; }
-    const r = await share('Minha coleção', `${countOwned()} de ${drops.length} caixas`, collectionUrl(owned));
-    if (r !== 'cancel') flashDone(shareCol);
-  } }, icon('share'), icon('check'));
   const header = h('header', { class: 'top' },
-    h('div', { class: 'brand' }, h('h1', {}, isShared ? 'Coleção' : 'Acervo'), count),
+    h('div', { class: 'brand' }, h('h1', {}, 'Bancada'), count),
     h('nav', { class: 'row-r', ariaLabel: 'Ações' },
-      isShared ? h('a', { class: 'txt', href: '/', 'data-link': true }, 'Meu acervo') : null,
-      shareCol,
-      isShared ? null : h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit'))));
+      h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit'))));
 
   const artImg = h('img', { class: 'art-img', alt: '', draggable: false });
   const guidesSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -138,10 +149,12 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   } }, 'Guias de dobra');
   const artNote = h('p', { class: 'art-note', hidden: true });
   const artView = h('div', { class: 'artview', 'data-testid': 'artview', hidden: true }, artHost, faceTabs, guidesBtn, artNote);
-  // filtro por tag: chips das tags usadas nos drops publicados, da mais comum para a menos
+  // filtro: "caixas" e "cartas" primeiro (quando há dos dois), depois as tags das caixas, da mais comum para a menos
   const tagCount = new Map<string, number>();
-  for (const d of drops) for (const t of d.tags) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
-  const tagList = [...tagCount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([t]) => t);
+  const kinds = new Set<string>(Object.values(KIND_TAG));
+  for (const t of things) for (const x of t.tags) if (!kinds.has(x)) tagCount.set(x, (tagCount.get(x) ?? 0) + 1);
+  const tagList = [...(nBoxes && nCards ? [KIND_TAG.box, KIND_TAG.card] : []),
+    ...[...tagCount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'pt-BR')).map(([t]) => t)];
   const tagBtns = ['', ...tagList].map((t) => h('button', { class: 'chip', type: 'button', 'data-tag': t, 'data-testid': t ? 'tag-chip' : 'tag-all', 'aria-pressed': String(t === ''), onclick: () => applyTag(t) }, t || 'Todas'));
   const tagbar = h('nav', { class: 'tagbar', ariaLabel: 'Filtrar por tag', 'data-testid': 'tagbar', hidden: tagList.length === 0 }, ...tagBtns);
   const acervoEl = h('div', { class: 'acervo', 'data-testid': 'acervo' },
@@ -152,17 +165,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   root.append(acervoEl);
   groupRows();
 
-  const countOwned = () => drops.filter((d) => owned.has(d.slug)).length;
-  const renderCount = () => {
-    const n = countOwned();
-    count.replaceChildren(h('b', {}, String(n)), `/${drops.length}`);
-    const what = isShared ? 'nesta coleção' : 'no seu acervo';
-    count.title = `${n} de ${drops.length} caixas ${what}`;
-    count.setAttribute('aria-label', count.title);
-    count.classList.toggle('full', drops.length > 0 && n === drops.length);
-  };
-  renderCount();
-  if (!drops.length) { count.hidden = true; rowsEl.append(h('p', { class: 'empty-line' }, 'Nenhum drop na prateleira ainda.')); }
+  count.textContent = [nBoxes && plural(nBoxes, 'caixa', 'caixas'), nCards && plural(nCards, 'carta', 'cartas')].filter(Boolean).join(' · ');
+  if (!things.length) { count.hidden = true; rowsEl.append(h('p', { class: 'empty-line' }, 'Nada na bancada ainda. Cadastre caixas e cartas no editor.')); }
 
   /** Confirmação curta no próprio botão (ícone vira ✓ por 1,6 s). */
   function flashDone(btn: HTMLElement) {
@@ -189,7 +193,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   };
 
   /** Entrada na prateleira: a caixa "acende" do escuro (sem transparência, que mostraria o interior). */
-  const fade = (sl: Slot, f: number) => dim(sl.box!, !owned.has(sl.drop.slug), f);
+  const fade = (sl: Slot, f: number) => dim(sl.box!, false, f);
 
   function shelfPx(s: Slot) {
     const r = s.el.getBoundingClientRect();
@@ -200,14 +204,14 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     const vis = new Set(shown());
     const first = shown()[0]?.el.getBoundingClientRect();
     if (first) {
-      const mw = Math.max(...drops.map((d) => d.w * 0.1)), mh = Math.max(...drops.map((d) => d.h * 0.1));
+      const mw = Math.max(...things.map((d) => d.w * 0.1)), mh = Math.max(...things.map((d) => d.h * 0.1));
       k = Math.min((first.width * 0.8) / (mw * A.ppc), (first.height * 0.86) / (mh * A.ppc));
     }
     for (const s of slots) {
       if (!vis.has(s)) continue;
       if (!s.box) {
         // silhueta do esqueleto com o tamanho aproximado da caixa (vista a -0,4 rad)
-        const d = s.drop, pw = (d.w * Math.cos(0.4) + d.d * Math.sin(0.4)) * 0.1 * k * A.ppc;
+        const d = s.it, pw = (d.w * Math.cos(0.4) + d.d * Math.sin(0.4)) * 0.1 * k * A.ppc;
         s.el.style.setProperty('--sk-w', `${Math.round(pw)}px`);
         s.el.style.setProperty('--sk-h', `${Math.round(d.h * 0.1 * k * A.ppc)}px`);
         continue;
@@ -229,9 +233,14 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
 
   const aniso = A.renderer.capabilities.getMaxAnisotropy();
   const loading = slots.map(async (s) => {
-    s.tex = await buildTextures(s.drop, aniso, 768);
-    s.box = buildBox({ ...s.drop, textures: s.tex });
-    dim(s.box, !owned.has(s.drop.slug));
+    if (s.it.kind === 'box') {
+      s.tex = await buildTextures(await ensureArt(s.it.drop), aniso, 768);
+      s.box = buildBox({ ...s.it.drop, textures: s.tex });
+    } else {
+      const c = buildCard(lookOf(s.it.item));
+      void c.ready.then(() => { dirtyA = true; });
+      s.box = c;
+    }
     if (!calm) { s.intro = 0; fade(s, 0); }
     A.scene.add(s.box.group); placeAll();
     s.el.classList.add('ready'); s.el.dataset.state = 'ready'; s.el.removeAttribute('aria-busy');
@@ -313,36 +322,109 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const sheetRO = new ResizeObserver(() => { sheet.style.setProperty('--peek', `${head.offsetHeight + safeB()}px`); refit(); });
   sheetRO.observe(sheet); sheetRO.observe(head);
 
-  /** A folha é uma ficha: título e data em cima; "dentro da caixa" e a ficha técnica (medidas, abertura, acabamento…) embaixo. */
-  function fillSheet(d: Drop) {
-    body.scrollTop = 0;   // a ficha anterior pode ter ficado rolada
-    titleEl.textContent = d.name;
-    metaEl.replaceChildren(...[d.subtitle, fmtDate(d.date)].filter(Boolean).map((t) => h('span', {}, t)),
-      ...(d.status === 'soldout' || d.status === 'soon' ? [h('span', { class: `badge ${d.status}` }, STATUS_LABEL[d.status])] : []));
-    taglineEl.textContent = d.tagline ? `“${d.tagline}”` : ''; taglineEl.hidden = !d.tagline;
-    conceptEl.textContent = d.concept ?? ''; conceptEl.classList.remove('open');
-    aboutBox.hidden = !d.concept; conceptMore.hidden = (d.concept?.length ?? 0) <= 150; conceptMore.textContent = 'Ler mais'; conceptMore.ariaExpanded = 'false';
-    const store = safeUrl(d.storeUrl); storeLink.hidden = !store; if (store) storeLink.href = store;
-    itemsEl.replaceChildren(...d.items.map((it) => h('li', {}, it)));
-    itemsBox.hidden = !d.items.length;
-    const dot = (raw: string, label: string, hex = safeHex(raw)) => h('i', { class: 'sw', style: `background:${hex}`, title: `${label} ${hex}`, role: 'img', 'aria-label': `${label} ${hex}` });
-    const cell = (k: string, v: Node | string | null, wide = false) => v ? h('div', { class: `spec${wide ? ' wide' : ''}` }, h('dt', {}, k), h('dd', {}, v)) : null;
-    const cells = [
-      cell('Medidas', `${d.w} × ${d.h} × ${d.d} mm`),
-      cell('Abertura', d.openMode === 'book' ? 'Livro (capa lateral)' : 'Tampa no topo'),
-      cell('Acabamento', FINISH[d.finish]),
-      cell('Cores', h('span', { class: 'sw-row' }, dot(d.inner, 'Interior'), dot(d.tissue, 'Papel de seda'))),
-      cell('Status', d.status ? STATUS_LABEL[d.status] : null),
-      cell('Artista', d.artist || null),
-      cell('Tags', d.tags.length ? h('span', { class: 'tags' }, ...d.tags.map((t) => h('span', { class: 'tag' }, t))) : null, true),
-    ];
-    specsEl.replaceChildren(...cells.filter((c): c is HTMLDivElement => !!c));
-    setOwnUi(owned.has(d.slug));
-    setLidUi(false);
+  /** Cartas de cada caixa (uma busca por abertura, compartilhada pela ficha e pela caixa 3D). */
+  const boxItems = new Map<string, Promise<Item[]>>();
+  const cardsOf = (slug: string) => {
+    let p = boxItems.get(slug);
+    if (!p) { p = api.boxCards(slug); p.catch(() => boxItems.delete(slug)); boxItems.set(slug, p); }
+    return p;
+  };
+  const note = (t: string) => h('p', { class: 'muted' }, t);
+  const dot = (raw: string, label: string, hex = safeHex(raw)) => h('i', { class: 'sw', style: `background:${hex}`, title: `${label} ${hex}`, role: 'img', 'aria-label': `${label} ${hex}` });
+  const cell = (k: string, v: Node | string | null | undefined, wide = false) => v ? h('div', { class: `spec${wide ? ' wide' : ''}` }, h('dt', {}, k), h('dd', {}, v)) : null;
+  function cardRow(i: Item) {
+    const src = thumbOf(i.card.imageUrl);
+    const img = src ? h('img', { src, alt: '', loading: 'lazy', draggable: false, referrerPolicy: 'no-referrer' }) : null;
+    if (img) img.onerror = () => img.remove();
+    return h('li', { class: 'card-row' }, h('span', { class: 'card-thumb', 'aria-hidden': 'true' }, img),
+      h('span', { class: 'card-tx' }, h('b', {}, i.card.name), h('small', {}, [i.card.setName, i.card.localId && `nº ${i.card.localId}`, i.finish !== 'NORMAL' && CARD_FINISH_LABEL[i.finish]].filter(Boolean).join(' · '))),
+      h('span', { class: 'qty', 'aria-label': plural(i.quantity, 'cópia', 'cópias') }, `×${i.quantity}`));
   }
-  function setOwnUi(on: boolean) {
-    ownBtn.classList.toggle('on', on); ownBtn.ariaPressed = String(on);
-    ownBtn.dataset.tip = on ? 'No seu acervo' : 'Tenho esta caixa';
+  /** Valor da caixa: um total por fonte de preço (cada uma na sua moeda, sem somar entre si). */
+  function renderValue(v: Value) {
+    const priced = v.totals.filter((t) => t.pricedCopies > 0);
+    if (!v.copies) return valueEl.replaceChildren(note('Caixa vazia por enquanto.'));
+    if (!priced.length) return valueEl.replaceChildren(note('Ainda sem preço. Os preços chegam todo dia às 6h.'));
+    valueEl.replaceChildren(h('dl', { class: 'totals' }, ...priced.map((t) => h('div', {},
+      h('dt', {}, SOURCE_LABEL[t.source]),
+      h('dd', {}, h('b', {}, money(t.amount, t.currency)),
+        h('small', {}, [t.unpricedCopies ? `${t.pricedCopies} de ${t.pricedCopies + t.unpricedCopies} cópias com preço` : '', t.pricedOn ? `preço de ${fmtDay(t.pricedOn)}` : ''].filter(Boolean).join(' · ')))))));
+  }
+  /** Preço da carta: último valor de cada fonte (no acabamento dela) e a linha dos últimos 90 dias. */
+  function renderPrices(points: PricePoint[], i: Item) {
+    const mine = points.some((p) => p.finish === i.finish) ? points.filter((p) => p.finish === i.finish) : points;
+    if (!mine.length) return valueEl.replaceChildren(note('Ainda sem preço. Os preços chegam todo dia às 6h.'));
+    const bySource = new Map<string, PricePoint[]>();
+    for (const p of [...mine].sort((a, b) => a.date.localeCompare(b.date))) { const l = bySource.get(p.source) ?? []; l.push(p); bySource.set(p.source, l); }
+    const rows = [...bySource.values()].map((l) => {
+      const last = l[l.length - 1], each = money(last.amount, last.currency);
+      return h('div', {}, h('dt', {}, SOURCE_LABEL[last.source]),
+        h('dd', {}, h('b', {}, i.quantity > 1 ? money(last.amount * i.quantity, last.currency) : each),
+          h('small', {}, [i.quantity > 1 ? `${each} cada` : '', `preço de ${fmtDay(last.date)}`].filter(Boolean).join(' · '))));
+    });
+    const series = [...bySource.values()].find((l) => l.length > 1);
+    valueEl.replaceChildren(h('dl', { class: 'totals' }, ...rows), series ? spark(series) : '');
+  }
+  function spark(l: PricePoint[]) {
+    const W = 300, H = 64, vs = l.map((p) => p.amount), lo = Math.min(...vs), hi = Math.max(...vs), span = hi - lo || 1;
+    const pts = l.map((p, n) => `${((n / (l.length - 1)) * W).toFixed(1)},${(H - 4 - ((p.amount - lo) / span) * (H - 8)).toFixed(1)}`).join(' ');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'spark');
+    svg.setAttribute('role', 'img');
+    const first = l[0], last = l[l.length - 1];
+    svg.setAttribute('aria-label', `${SOURCE_LABEL[last.source]}: de ${money(first.amount, first.currency)} em ${fmtDay(first.date)} para ${money(last.amount, last.currency)} em ${fmtDay(last.date)}`);
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    line.setAttribute('points', pts); line.setAttribute('fill', 'none'); line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '2'); line.setAttribute('vector-effect', 'non-scaling-stroke');
+    svg.append(line);
+    return h('figure', { class: 'spark-box' }, svg, h('figcaption', {}, `${SOURCE_LABEL[last.source]} · ${fmtDay(first.date)} a ${fmtDay(last.date)}`));
+  }
+
+  /** A folha é uma ficha: caixa (cartas, valor, medidas) ou carta solta (estado, idioma, preço e histórico). */
+  let sheetTok = 0;
+  function fillSheet(it: Thing) {
+    const tok = ++sheetTok;
+    body.scrollTop = 0;   // a ficha anterior pode ter ficado rolada
+    titleEl.textContent = it.name;
+    const isBox = it.kind === 'box';
+    modes.hidden = !isBox; lidBar.hidden = !isBox;
+    openBtn.textContent = isBox ? 'Abrir' : 'De perto'; openBtn.ariaLabel = isBox ? 'Abrir tampa' : 'Ver a carta de perto';
+    valueEl.replaceChildren(note('Carregando…'));
+    const about = isBox ? it.box.description ?? '' : it.item.notes ?? '';
+    aboutLabel.textContent = isBox ? 'Sobre' : 'Notas';
+    conceptEl.textContent = about; conceptEl.classList.remove('open');
+    aboutBox.hidden = !about; conceptMore.hidden = about.length <= 150; conceptMore.textContent = 'Ler mais'; conceptMore.ariaExpanded = 'false';
+    const fail = () => { if (tok === sheetTok) valueEl.replaceChildren(note('Não foi possível ler os preços agora.')); };
+    if (isBox) {
+      const d = it.drop;
+      metaEl.replaceChildren(...[it.box.subtitle, plural(it.count, 'carta', 'cartas')].filter(Boolean).map((t) => h('span', {}, t!)));
+      itemsBox.hidden = false; itemsEl.replaceChildren(h('li', { class: 'muted' }, 'Carregando…'));
+      cardsOf(it.key).then((items) => {
+        if (tok !== sheetTok) return;
+        itemsEl.replaceChildren(...(items.length ? items.map(cardRow) : [h('li', { class: 'muted' }, 'Nenhuma carta guardada ainda.')]));
+      }, () => { if (tok === sheetTok) itemsEl.replaceChildren(h('li', { class: 'muted' }, 'Não foi possível carregar as cartas.')); });
+      api.boxValue(it.key).then((v) => { if (tok === sheetTok) renderValue(v); }, fail);
+      specsEl.replaceChildren(...[
+        cell('Medidas', `${d.w} × ${d.h} × ${d.d} mm`),
+        cell('Abertura', d.openMode === 'book' ? 'Livro (capa lateral)' : 'Tampa no topo'),
+        cell('Acabamento', FINISH[d.finish]),
+        cell('Cores', h('span', { class: 'sw-row' }, dot(d.inner, 'Interior'), dot(d.tissue, 'Forro'))),
+        cell('Tags', d.tags.length ? h('span', { class: 'tags' }, ...d.tags.map((t) => h('span', { class: 'tag' }, t))) : null, true),
+      ].filter((c): c is HTMLDivElement => !!c));
+    } else {
+      const i = it.item, c = i.card;
+      metaEl.replaceChildren(...[c.setName, c.localId && `nº ${c.localId}`, c.rarity].filter(Boolean).map((t) => h('span', {}, t!)));
+      itemsBox.hidden = true;
+      api.prices(c.id).then((p) => { if (tok === sheetTok) renderPrices(p, i); }, fail);
+      specsEl.replaceChildren(...[
+        cell('Cópias', String(i.quantity)),
+        cell('Estado', CONDITION_LABEL[i.condition]),
+        cell('Idioma', langName(i.language)),
+        cell('Acabamento', CARD_FINISH_LABEL[i.finish]),
+        cell('Coleção', c.setName),
+        cell('Raridade', c.rarity),
+      ].filter((x): x is HTMLDivElement => !!x));
+    }
+    setLidUi(false);
   }
   function setLidUi(on: boolean) {
     lidOn = on;
@@ -359,7 +441,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     groupRows(true);
     scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     placeAll();
-    announce(tagSel ? `${vis.size} ${vis.size === 1 ? 'caixa' : 'caixas'} com a tag ${tagSel}` : 'Todas as caixas');
+    announce(tagSel ? `${vis.size} ${vis.size === 1 ? 'item' : 'itens'} com a tag ${tagSel}` : 'Tudo à mostra');
   }
 
   /* ---------- folha recolhida: só a caixa em tela ---------- */
@@ -384,11 +466,11 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
 
   /* ---------- modos Caixa · Arte · Planificada ---------- */
   let artUrls: string[] = [];
-  let facesSrc: Partial<Record<Face, string>> | null = null, panoSrc: string | null = null;
+  let facesSrc: Partial<Record<Face, Promise<string | undefined>>> = {}, panoSrc: string | null = null;
   let face: Face = 'front';
   let zoom: Zoom | null = null;
   let panoRatio = 1, buildToken = 0;
-  const releaseArt = () => { artUrls.forEach((u) => URL.revokeObjectURL(u)); artUrls = []; facesSrc = null; panoSrc = null; };
+  const releaseArt = () => { artUrls.forEach((u) => URL.revokeObjectURL(u)); artUrls = []; facesSrc = {}; panoSrc = null; };
   const own = (u: string) => { artUrls.push(u); return u; };
 
   /** O quadro da arte ocupa exatamente a região livre (acima da folha / ao lado do painel). */
@@ -407,11 +489,12 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   artImg.addEventListener('load', fitArt);
 
   async function texSet() { return heroTexP ? await heroTexP : null; }
-  async function facesUrls(): Promise<Partial<Record<Face, string>>> {
-    if (facesSrc) return facesSrc;
-    const t = await texSet(); const out: Partial<Record<Face, string>> = {};
-    if (t) for (const f of FACES) { const c = t[f]?.image as HTMLCanvasElement | undefined; if (c) out[f] = own(await canvasUrl(c)); }
-    return (facesSrc = out);
+  /** Uma face por vez, sob demanda: converter as seis antes de mostrar a primeira atrasava a Arte em aparelhos lentos. */
+  function faceUrl(f: Face): Promise<string | undefined> {
+    return (facesSrc[f] ??= texSet().then(async (t) => {
+      const c = t?.[f]?.image as HTMLCanvasElement | undefined;
+      return c ? own(await canvasUrl(c)) : undefined;
+    }));
   }
   /** Planificada: a faca como foi enviada; no modo "uma imagem por face", compõe a cruz; sem arte, mostra o gabarito. */
   async function panoUrl(d: Drop): Promise<{ url: string; note: string }> {
@@ -449,10 +532,10 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     if (!current) return;
     face = f; zoom?.reset();
     faceTabs.querySelectorAll('button').forEach((b) => { const on = b.dataset.face === f; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; if (on) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' as ScrollBehavior }); });
-    const tok = ++buildToken, src = (await facesUrls())[f];
+    const tok = ++buildToken, src = await faceUrl(f);
     if (tok !== buildToken || mode !== 'art') return;
     artEmpty.hidden = !!src; artWrap.style.visibility = src ? '' : 'hidden';
-    artImg.alt = `${FACE_SHORT[f]} da caixa ${current.drop.name}`;
+    artImg.alt = `${FACE_SHORT[f]} da caixa ${current.it.name}`;
     if (src) artImg.src = src; else artImg.removeAttribute('src');
     announce(FACE_SHORT[f]);
   }
@@ -461,7 +544,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     void showFace(FACE_ORDER[n]);
   }
   async function setMode(m: Mode, instant = false) {
-    if (!current || (closing && !instant) || mode === m) return;
+    if (!current || (closing && !instant) || mode === m || current.it.kind !== 'box') return;
     const tok = ++buildToken; mode = m;
     modeBtns.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
     acervoEl.dataset.mode = m;
@@ -475,7 +558,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     if (m === 'art') { guidesSvg.replaceChildren(); artLabels.replaceChildren(); artNote.hidden = true; await showFace(face); announce('Arte da caixa'); }
     else {
       artEmpty.hidden = true; artWrap.style.visibility = '';
-      const d = current.drop, r = await panoUrl(d);
+      const d = current.it.drop, r = await panoUrl(d);
       if (tok !== buildToken || mode !== 'pano') return;
       drawGuides(d); artImg.alt = `Planificação da caixa ${d.name}`; artImg.src = r.url;
       artNote.textContent = r.note; artNote.hidden = !r.note; fitArt(); announce('Planificada');
@@ -527,14 +610,15 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   });
 
   function openSlot(s: Slot) {
-    if (current || !s.box || !s.tex) return;
+    if (current || !s.box || (s.it.kind === 'box' && !s.tex)) return;
     const r0 = s.el.getBoundingClientRect();
     if (r0.top < 40 || r0.bottom > innerHeight - 40) { scrollBy({ top: r0.top - innerHeight / 2 + r0.height / 2, behavior: 'instant' as ScrollBehavior }); placeAll(); A.render(); }
     current = s; closing = false; s.lift.snap(0);
     resetView();
     document.body.classList.add('locked');
-    fillSheet(s.drop);
-    hero = buildBox({ ...s.drop, textures: s.tex });
+    fillSheet(s.it);
+    const it = s.it;
+    hero = it.kind === 'box' ? buildBox({ ...it.drop, textures: s.tex! }) : buildCard(lookOf(it.item));
     B.scene.add(hero.group);
     const p0 = shelfPx(s);
     hx.snap(p0.x); hy.snap(p0.y); hs.snap(k); rx.snap(SHELF_POSE.rx); ry.snap(SHELF_POSE.ry); lid.snap(0);
@@ -542,7 +626,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     sc = 0; fitHero();
     rx.t = 0.1; ry.t = calm ? 0 : -TAU;
     idleAt = performance.now() + 1900;
-    veil.classList.add('on'); heroCanvas.classList.add('live'); acervoEl.classList.add('open'); acervoEl.dataset.open = s.drop.slug;
+    veil.classList.add('on'); heroCanvas.classList.add('live'); acervoEl.classList.add('open'); acervoEl.dataset.open = s.it.key;
     header.inert = rowsEl.inert = tagbar.inert = true; sheet.inert = false;
     setTimeout(() => {
       if (current !== s || closing) return;
@@ -550,14 +634,12 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       body.scrollTop = 0;
       sheet.focus({ preventScroll: true });
     }, calm ? 0 : 140);
-    // textura em alta, trocada quando chegar
-    heroTexP = (async () => {
-      const art = s.drop.fullArt ? await s.drop.fullArt().catch(() => s.drop.art) : s.drop.art;   // alta resolução só ao abrir
-      return buildTextures({ ...s.drop, art }, B.renderer.capabilities.getMaxAnisotropy(), 2048);
-    })();
-    heroTexP.then((t) => {
+    // caixa: textura em alta e as cartas por dentro, trocadas quando chegarem
+    if (it.kind !== 'box') { heroTexP = null; return; }
+    heroTexP = buildTextures(it.drop, B.renderer.capabilities.getMaxAnisotropy(), 2048);
+    void Promise.all([heroTexP, cardsOf(it.key).catch(() => [] as Item[])]).then(([t, items]) => {
       if (current !== s || !hero) { Object.values(t).forEach((x) => x!.dispose()); return; }
-      const nb = buildBox({ ...s.drop, textures: t });
+      const nb = buildBox({ ...it.drop, textures: t, inside: deckInside(items) });
       nb.group.position.copy(hero.group.position); nb.group.rotation.copy(hero.group.rotation); nb.group.scale.copy(hero.group.scale);
       nb.setOpen(lid.x); B.scene.remove(hero.group); hero.dispose(); B.scene.add(nb.group); hero = nb;
       heroTex = t;
@@ -595,13 +677,13 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   });
   slots.forEach((s) => s.el.addEventListener('click', () => {
     if (!s.box || current) return;
-    history.pushState({ open: true }, '', `/c/${s.drop.slug}${location.search}`);
+    history.pushState({ open: true }, '', pathOf(s.it));
     openSlot(s);
   }));
   const uiClose = () => {
     if (!current || closing) return;
     if (history.state?.open) history.back();
-    else { history.replaceState({}, '', `/${location.search}`); beginClose(); }
+    else { history.replaceState({}, '', '/'); beginClose(); }
   };
   closeBtn.onclick = uiClose; veil.onclick = uiClose;
   const onKey = (e: KeyboardEvent) => {
@@ -626,23 +708,16 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   addEventListener('keydown', onKey);
 
   const toggleLid = () => {
-    if (!hero || closing || mode !== 'box') return;
+    if (!hero || closing || mode !== 'box' || current?.it.kind !== 'box') return;
     setLidUi(!lidOn); lid.t = lidOn ? 1 : 0;
     if (lidOn) { ry.t = Math.round(ry.x / TAU) * TAU; rx.t = 0.08; }
     fitHero(); idleAt = performance.now() + 2500;
   };
 
-  ownBtn.onclick = () => {
-    if (!current) return;
-    const on = toggleOwned(current.drop.slug);
-    on ? owned.add(current.drop.slug) : owned.delete(current.drop.slug);
-    setOwnUi(on); ownBtn.classList.remove('pop'); void ownBtn.offsetWidth; ownBtn.classList.add('pop');
-    dim(current.box!, !on); renderCount();
-    announce(on ? `${current.drop.name} marcada como sua. ${countOwned()} de ${drops.length}.` : `${current.drop.name} desmarcada.`);
-  };
   shareBtn.onclick = async () => {
     if (!current) return;
-    const r = await share(current.drop.name, `Veja a caixa ${current.drop.name} em 3D`, `${location.origin}/c/${current.drop.slug}`);
+    const it = current.it;
+    const r = await share(it.name, it.kind === 'box' ? `Veja a caixa ${it.name} em 3D` : `Veja a carta ${it.name} em 3D`, `${location.origin}${pathOf(it)}`);
     if (r !== 'cancel') flashDone(shareBtn);
   };
 
@@ -772,13 +847,13 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   raf = requestAnimationFrame(frame);
 
   /* ---------- rota ---------- */
-  const bySlug = (slug: string) => slots.find((s) => s.drop.slug === slug);
+  const find = (kind: Thing['kind'], key: string) => slots.find((s) => s.it.kind === kind && s.it.key === key);
   const sync = () => {
-    const m = location.pathname.match(/^\/c\/([^/]+)/);
-    if (m) { const s = bySlug(decodeURIComponent(m[1])); if (s && !current) openSlot(s); }
+    const m = location.pathname.match(/^\/(c|carta)\/([^/]+)/);
+    if (m) { const s = find(m[1] === 'c' ? 'box' : 'card', decodeURIComponent(m[2])); if (s && !current) openSlot(s); }
     else if (current && !closing) beginClose();
   };
-  Promise.all(loading).then(() => { sync(); });
+  void Promise.allSettled(loading).then(() => { sync(); });
 
   return {
     sync,

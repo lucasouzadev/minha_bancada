@@ -1,5 +1,7 @@
 # Auditoria — segurança, performance e boas práticas (nov/2026)
 
+> Auditoria da versão anterior (Supabase, drops da AlternaZero). A versão atual usa a API Java [minha-bancada-api](https://github.com/lucasouzadev/minha-bancada-api); a pasta `supabase/` ficou só como histórico.
+
 ## Segurança
 
 | # | Achado | Risco | Correção |
