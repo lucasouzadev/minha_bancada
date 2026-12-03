@@ -1,16 +1,19 @@
 import { test, expect, openAcervo, openBox, expectClosed, expectHitSize, slot, sheet, acervo, isTouch } from './helpers';
 
 test.describe('Acervo — funções @flow', () => {
-  test('mostra as 6 caixas e o contador zerado', async ({ page, errors }) => {
+  test('mostra 4 caixas publicadas e 2 cartas soltas; o rascunho fica de fora', async ({ page, errors }) => {
     await openAcervo(page);
-    await expect(page.getByTestId('count')).toHaveText('0/6');
+    await expect(page.getByTestId('count')).toHaveText('4 caixas · 2 cartas');
+    await expect(page.locator('[data-testid="slot"][data-kind="box"]')).toHaveCount(4);
+    await expect(page.locator('[data-testid="slot"][data-kind="card"]')).toHaveCount(2);
+    await expect(slot(page, 'rascunho')).toHaveCount(0);
     void errors;
   });
 
   test('"Abrir" só aparece com uma caixa aberta', async ({ page, errors }) => {
     await openAcervo(page);
     await expect(page.getByTestId('lid')).toBeHidden();
-    await openBox(page, 'mutacoes');
+    await openBox(page, 'trovao');
     await expect(page.getByTestId('lid')).toBeVisible();
     await sheet(page).getByRole('button', { name: 'Fechar', exact: true }).click();
     await expectClosed(page);
@@ -18,89 +21,115 @@ test.describe('Acervo — funções @flow', () => {
     void errors;
   });
 
-  test('abre a caixa, mostra a folha e fecha pelo botão', async ({ page, errors }) => {
+  test('abre a caixa: cartas guardadas, valor e ficha técnica; fecha pelo botão', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
-    await expect(sheet(page).getByRole('heading')).toHaveText(/muta[cç][oõ]es/i);
-    await expect(sheet(page)).toContainText('Camiseta oversized');
-    await expect(sheet(page)).toContainText('200 × 300 × 60 mm');
-    await sheet(page).getByRole('button', { name: 'Fechar', exact: true }).click();
+    await openBox(page, 'trovao');
+    const sh = sheet(page);
+    await expect(sh.getByRole('heading')).toHaveText('Trovão');
+    await expect(sh.locator('.meta')).toContainText('Deck elétrico');
+    await expect(sh.locator('.meta')).toContainText('6 cartas');
+    const cards = sh.getByTestId('box-cards');
+    await expect(cards.locator('.card-row')).toHaveCount(2);
+    await expect(cards).toContainText('Miraidon ex');
+    await expect(cards).toContainText('×4');
+    // valor pelo preço do dia: 2 × 4,48 + 4 × 0,56 em euro
+    await expect(sh.getByTestId('value')).toContainText('11,20');
+    await expect(sh).toContainText('Miraidon e Pikachu para partidas rápidas.');
+    const ficha = sh.getByLabel('Ficha técnica');
+    await expect(ficha).toContainText('72 × 96 × 40 mm');
+    await expect(ficha).toContainText('Livro (capa lateral)');
+    await expect(ficha.getByRole('img')).toHaveCount(2);
+    await expect(ficha.locator('.tag', { hasText: 'elétrico' })).toBeAttached();
+    await expect(sh.getByRole('button', { name: 'Fechar', exact: true })).toBeInViewport();
+    await expect(sh.getByRole('button', { name: 'Compartilhar', exact: true })).toBeInViewport();
+    await sh.getByRole('button', { name: 'Fechar', exact: true }).click();
     await expectClosed(page);
     await expect(page).toHaveURL(/\/$/);
     void errors;
   });
 
-  test('a folha é uma ficha: data em cima, medidas e demais dados na ficha técnica', async ({ page, errors }) => {
+  test('caixa vazia diz que não tem cartas', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
-    const sh = sheet(page);
-    // linha da data sem as medidas
-    await expect(sh.locator('.meta')).toContainText('2026');
-    await expect(sh.locator('.meta')).not.toContainText('mm');
-    // ficha técnica com medidas, abertura, acabamento, cores e tags
-    const ficha = sh.getByLabel('Ficha técnica');
-    await expect(ficha).toContainText('Medidas');
-    await expect(ficha).toContainText('200 × 300 × 60 mm');
-    await expect(ficha).toContainText('Livro (capa lateral)');
-    await expect(ficha).toContainText('Acetinado');
-    await expect(ficha.getByRole('img')).toHaveCount(2);                 // as duas cores
-    for (const t of ['horror', 'anime', 'corpo']) await expect(ficha.locator('.tag', { hasText: t })).toBeVisible({ timeout: 2000 }).catch(async () => { await ficha.locator('.tag', { hasText: t }).scrollIntoViewIfNeeded(); await expect(ficha.locator('.tag', { hasText: t })).toBeVisible(); });
-    await expect(sh.getByLabel('Dentro da caixa').first()).toBeAttached();
-    // mesmo com a ficha rolando por dentro, as ações continuam à vista
-    await expect(sh.getByRole('button', { name: 'Fechar', exact: true })).toBeInViewport();
-    await expect(sh.getByRole('button', { name: 'Compartilhar', exact: true })).toBeInViewport();
+    await openBox(page, 'vazia');
+    await expect(sheet(page).getByTestId('box-cards')).toContainText('Nenhuma carta guardada ainda.');
     void errors;
   });
 
-  test('filtro por tag: chips no topo filtram a prateleira', async ({ page, errors }) => {
+  test('abre a carta solta: estado, notas, preço e histórico; link /carta/:id', async ({ page, api, errors }) => {
+    await openAcervo(page);
+    const charizard = api.items.find((i) => i.card.name === 'Charizard ex')!;
+    await slot(page, charizard.id).click();
+    await expect(acervo(page)).toHaveAttribute('data-open', charizard.id);
+    await expect(page).toHaveURL(new RegExp(`/carta/${charizard.id}$`));
+    const sh = sheet(page);
+    await expect(sh.getByRole('heading')).toHaveText('Charizard ex');
+    await expect(sh).toContainText('Da primeira caixa de booster.');
+    const ficha = sh.getByLabel('Ficha técnica');
+    await expect(ficha).toContainText('Near mint');
+    await expect(ficha).toContainText('Holo');
+    await expect(sh.getByTestId('value')).toContainText('89,60');
+    await expect(sh.locator('svg.spark')).toHaveCount(1);
+    // carta não tem tampa nem modos de arte
+    await expect(page.getByTestId('mode-art')).toBeHidden();
+    await expect(page.getByTestId('lid')).toHaveText('De perto');
+    await page.goBack();
+    await expectClosed(page);
+    // link direto
+    await page.goto(`/carta/${charizard.id}`);
+    await expect(acervo(page)).toHaveAttribute('data-open', charizard.id, { timeout: 60_000 });
+    void errors;
+  });
+
+  test('filtro: Caixas, Cartas e tags no topo filtram a prateleira', async ({ page, errors }) => {
     await openAcervo(page);
     const bar = page.getByTestId('tagbar');
     await expect(bar).toBeVisible();
     await expectHitSize(page, bar.getByRole('button'), 'tags');
     await expect(bar.getByRole('button', { name: 'Todas' })).toHaveAttribute('aria-pressed', 'true');
-    await bar.getByRole('button', { name: 'ocultismo' }).click();
-    await expect(page.getByTestId('slot')).toHaveCount(2);                       // Ensaio e Relicário
-    await expect(bar.getByRole('button', { name: 'ocultismo' })).toHaveAttribute('aria-pressed', 'true');
+    await bar.getByRole('button', { name: 'cartas' }).click();
+    await expect(page.getByTestId('slot')).toHaveCount(2);
+    await bar.getByRole('button', { name: 'caixas' }).click();
+    await expect(page.getByTestId('slot')).toHaveCount(4);
+    await bar.getByRole('button', { name: 'competitivo' }).click();
+    await expect(page.getByTestId('slot')).toHaveCount(2);                       // Trovão e Abismo
+    await expect(bar.getByRole('button', { name: 'competitivo' })).toHaveAttribute('aria-pressed', 'true');
     // abrir uma caixa filtrada e fechar mantém o filtro
-    await openBox(page, 'ensaio');
+    await openBox(page, 'abismo');
     await sheet(page).getByRole('button', { name: 'Fechar', exact: true }).click();
     await expectClosed(page);
     await expect(page.getByTestId('slot')).toHaveCount(2);
     // tocar de novo na tag (ou em "Todas") mostra tudo
-    await bar.getByRole('button', { name: 'ocultismo' }).click();
+    await bar.getByRole('button', { name: 'competitivo' }).click();
     await expect(page.getByTestId('slot')).toHaveCount(6);
-    await bar.getByRole('button', { name: 'anime' }).click();
-    await expect(page.getByTestId('slot')).toHaveCount(2);                       // Mutações e Cicatriz
+    await bar.getByRole('button', { name: 'planta' }).click();
+    await expect(page.getByTestId('slot')).toHaveCount(2);                       // Jardim e Caixa vazia
     await bar.getByRole('button', { name: 'Todas' }).click();
     await expect(page.getByTestId('slot')).toHaveCount(6);
     void errors;
   });
 
-  test('ficha com frase, conceito, status e link da loja; a folha reabre no topo', async ({ page, errors }) => {
-    await openAcervo(page);
-    await openBox(page, 'mutacoes');
-    const sh = sheet(page);
-    await expect(sh).toContainText('Você pode correr, mas não pode se esconder.');
-    await expect(sh).toContainText('Especial de Halloween');
-    const link = sh.getByTestId('store-link');
-    await sh.locator('.sh-body').evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await expect(link).toBeVisible();
-    await expect(link).toHaveAttribute('href', 'https://www.alternazero.com/lancamentos/drop-mutacoes/');
-    await expect(link).toHaveAttribute('target', '_blank');
-    expect(await link.getAttribute('rel')).toContain('noopener');
-    await sh.getByRole('button', { name: 'Fechar', exact: true }).click();
-    await expectClosed(page);
-    // outra caixa: selo de esgotado, sem link, e a folha começa no topo (não herda a rolagem)
-    await openBox(page, 'cicatriz');
-    await expect(sh.locator('.badge')).toHaveText('Esgotado');
-    await expect(sh.getByTestId('store-link')).toBeHidden();
-    await expect(sh.getByRole('heading')).toBeInViewport();
+  test('servidor lento: aviso de que está acordando', async ({ page, errors }) => {
+    await page.route(/deck-boxes\?published=true/, async (r) => { await new Promise((ok) => setTimeout(ok, 5000)); await r.fallback(); });
+    await page.goto('/');
+    await expect(page.getByRole('status').filter({ hasText: 'Acordando o servidor' })).toBeVisible();
+    await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 60_000 });
+    await expect(page.getByText('Acordando o servidor')).toHaveCount(0);
     void errors;
+  });
+
+  test('servidor fora: aviso com "Tentar de novo"', async ({ page }) => {
+    let down = true;
+    await page.route('https://api.test/api/collection**', (r) => (down ? r.abort() : r.fallback()));
+    await page.goto('/');
+    await expect(page.getByRole('alert')).toContainText('Não foi possível carregar', { timeout: 60_000 });
+    down = false;
+    await page.getByRole('button', { name: 'Tentar de novo' }).click();
+    await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 60_000 });
   });
 
   test('botão Abrir alterna a tampa', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'ensaio');
+    await openBox(page, 'jardim');
     const lid = page.getByTestId('lid');
     await expect(lid).toHaveText('Abrir');
     // "Abrir" leva ao espaço da caixa: folha desce inteira, barra com zoom, tampa, fundo e "Ficha"
@@ -125,13 +154,13 @@ test.describe('Acervo — funções @flow', () => {
     await expect(acervo(page)).toHaveClass(/focus/);
     await page.keyboard.press('Escape');
     await expect(acervo(page)).not.toHaveClass(/focus/);
-    await expect(acervo(page)).toHaveAttribute('data-open', 'ensaio');
+    await expect(acervo(page)).toHaveAttribute('data-open', 'jardim');
     void errors;
   });
 
   test('voltar do navegador fecha a caixa', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'circuito');
+    await openBox(page, 'abismo');
     await page.goBack();
     await expectClosed(page);
     void errors;
@@ -140,10 +169,10 @@ test.describe('Acervo — funções @flow', () => {
   test('Esc e clique fora fecham (desktop)', async ({ page, errors }) => {
     test.skip(await isTouch(page), 'só com teclado/mouse');
     await openAcervo(page);
-    await openBox(page, 'relicario');
+    await openBox(page, 'jardim');
     await page.keyboard.press('Escape');
     await expectClosed(page);
-    await openBox(page, 'relicario');
+    await openBox(page, 'jardim');
     await page.mouse.click(8, 8 + (page.viewportSize()!.height / 2));
     await expectClosed(page);
     void errors;
@@ -154,12 +183,12 @@ test.describe('Acervo — funções @flow', () => {
 
   test('a alça recolhe a folha (só a caixa em tela) e traz de volta', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'vigilia');
+    await openBox(page, 'abismo');
     const vp = page.viewportSize()!;
     await (await toggler(page)).click();
     await expect(sheet(page)).toHaveClass(/peek/);
     await expect(acervo(page)).toHaveClass(/peeked/);
-    await expect(acervo(page)).toHaveAttribute('data-open', 'vigilia');
+    await expect(acervo(page)).toHaveAttribute('data-open', 'abismo');
     await page.waitForTimeout(900);
     const bar = await page.getByTestId('peek-tab').isVisible();
     if (bar) {
@@ -183,7 +212,7 @@ test.describe('Acervo — funções @flow', () => {
 
   test('arrastar a folha para baixo recolhe; arrastar de novo (faixa) fecha', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'vigilia');
+    await openBox(page, 'abismo');
     const drag = async (dy: number) => {
       const b = (await sheet(page).getByRole('heading').boundingBox())!;
       await page.mouse.move(b.x + b.width / 2, b.y + 4);
@@ -194,7 +223,7 @@ test.describe('Acervo — funções @flow', () => {
     };
     await drag(180);
     await expect(sheet(page)).toHaveClass(/peek/);
-    await expect(acervo(page)).toHaveAttribute('data-open', 'vigilia');
+    await expect(acervo(page)).toHaveAttribute('data-open', 'abismo');
     if (await page.getByTestId('peek-tab').isVisible()) { await page.keyboard.press('Escape'); }
     else await drag(120);
     await expectClosed(page);
@@ -203,7 +232,7 @@ test.describe('Acervo — funções @flow', () => {
 
   test('modos Caixa · Arte · Planificada', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
+    await openBox(page, 'trovao');
     const vp = page.viewportSize()!;
     await expectHitSize(page, page.locator('.modes button'), 'modos');
     await expect(page.getByTestId('mode-box')).toHaveAttribute('aria-checked', 'true');
@@ -253,12 +282,12 @@ test.describe('Acervo — funções @flow', () => {
 
   test('Esc fecha estando em Arte, e a próxima caixa abre em 3D', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'ensaio');
+    await openBox(page, 'jardim');
     await page.getByTestId('mode-art').click();
     await expect(page.getByTestId('artview')).toBeVisible();
     await page.keyboard.press('Escape');
     await expectClosed(page);
-    await openBox(page, 'circuito');
+    await openBox(page, 'abismo');
     await expect(page.getByTestId('mode-box')).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('artview')).toBeHidden();
     await expect(sheet(page)).not.toHaveClass(/peek/);
@@ -267,10 +296,9 @@ test.describe('Acervo — funções @flow', () => {
 
   test('folha: cabeçalho e rodapé fixos enquanto o corpo rola; rodapé sem vão', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
+    await openBox(page, 'trovao');
     const sh = sheet(page), vp = page.viewportSize()!;
     // abre no começo da ficha (a frase é o primeiro bloco)
-    await expect(sh.getByText('Você pode correr, mas não pode se esconder.')).toBeInViewport();
     const body = sh.locator('.sh-body');
     await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(500);
@@ -290,7 +318,7 @@ test.describe('Acervo — funções @flow', () => {
 
   test('Arte: folha recolhe sozinha, toque na arte = tela cheia, ações centralizadas sem o "Abrir"', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
+    await openBox(page, 'trovao');
     await page.getByTestId('mode-art').click();
     const docked = await sheet(page).evaluate((el) => getComputedStyle(el).getPropertyValue('--dock').trim());
     if (docked === 'bottom') await expect(sheet(page)).toHaveClass(/peek/);
@@ -324,84 +352,43 @@ test.describe('Acervo — funções @flow', () => {
 
   test('arrastar a caixa gira sem fechar', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'cicatriz');
+    await openBox(page, 'vazia');
     const vp = page.viewportSize()!;
     await page.mouse.move(vp.width / 2, vp.height * 0.3);
     await page.mouse.down();
     await page.mouse.move(vp.width / 2 + 120, vp.height * 0.3, { steps: 8 });
     await page.mouse.up();
-    await expect(acervo(page)).toHaveAttribute('data-open', 'cicatriz');
+    await expect(acervo(page)).toHaveAttribute('data-open', 'vazia');
     void errors;
   });
 
   test('link direto /c/:slug abre a caixa', async ({ page, errors }) => {
-    await page.goto('/c/ensaio');
-    await expect(acervo(page)).toHaveAttribute('data-open', 'ensaio', { timeout: 60_000 });
-    await expect(sheet(page).getByRole('heading')).toHaveText(/ensaio/i);
-    void errors;
-  });
-
-  test('marcar "tenho" atualiza o contador e persiste', async ({ page, errors }) => {
-    await openAcervo(page);
-    await openBox(page, 'mutacoes');
-    const own = sheet(page).getByRole('button', { name: /tenho/i });
-    await own.click();
-    await expect(page.getByTestId('count')).toHaveText('1/6');
-    await expect(own).toHaveClass(/on/);
-    await page.reload();
-    await openAcervo(page, '/');
-    await expect(page.getByTestId('count')).toHaveText('1/6');
+    await page.goto('/c/jardim');
+    await expect(acervo(page)).toHaveAttribute('data-open', 'jardim', { timeout: 60_000 });
+    await expect(sheet(page).getByRole('heading')).toHaveText(/jardim/i);
     void errors;
   });
 
   test('compartilhar a caixa envia o link /c/:slug', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'circuito');
+    await openBox(page, 'abismo');
     await sheet(page).getByRole('button', { name: 'Compartilhar', exact: true }).click();
     const shared = await page.evaluate(() => (window as any).__shared);
-    expect(shared.at(-1).url).toMatch(/\/c\/circuito$/);
-    void errors;
-  });
-
-  test('coleção compartilhada abre em modo visitante', async ({ page, errors }) => {
-    await openAcervo(page);
-    await openBox(page, 'mutacoes');
-    await sheet(page).getByRole('button', { name: /tenho/i }).click();
-    await sheet(page).getByRole('button', { name: 'Fechar', exact: true }).click();
-    await expectClosed(page);
-    await page.getByTestId('share-collection').click();
-    const url: string = await page.evaluate(() => (window as any).__shared.at(-1).url);
-    expect(url).toMatch(/\/colecao\?c=mutacoes$/);
-
-    await openAcervo(page, new URL(url).pathname + new URL(url).search);
-    await expect(page.getByTestId('count')).toHaveText('1/6');
-    await expect(page.getByRole('link', { name: 'Meu acervo' })).toBeVisible();
-    await openBox(page, 'ensaio');
-    await expect(sheet(page).getByRole('button', { name: /tenho/i })).toHaveCount(0);
-    void errors;
-  });
-
-  test('caixas que faltam ficam escurecidas, as que tenho não', async ({ page, errors }) => {
-    // Indireto: a caixa marcada continua no mesmo lugar e o slot segue clicável.
-    await openAcervo(page);
-    await openBox(page, 'ensaio');
-    await sheet(page).getByRole('button', { name: /tenho/i }).click();
-    await page.keyboard.press('Escape').catch(() => {});
-    await expect(slot(page, 'ensaio')).toBeVisible();
+    expect(shared.at(-1).url).toMatch(/\/c\/abismo$/);
     void errors;
   });
 
   test('fechar pelo toque/clique não deixa contorno de foco no slot', async ({ page, errors }) => {
     await openAcervo(page);
-    await openBox(page, 'mutacoes');
+    await openBox(page, 'trovao');
     await sheet(page).getByRole('button', { name: 'Fechar', exact: true }).click();
     await expectClosed(page);
-    const s = slot(page, 'mutacoes');
+    const s = slot(page, 'trovao');
     await expect(s).toBeFocused();
     expect(await s.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('none');
     // pelo teclado o anel continua
     await page.keyboard.press('ArrowRight');
-    await expect(slot(page, 'mutacoes')).not.toBeFocused();
+    await expect(slot(page, 'trovao')).not.toBeFocused();
     const focusedOutline = await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle);
     expect(focusedOutline).not.toBe('none');
     void errors;

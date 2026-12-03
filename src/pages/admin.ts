@@ -1,535 +1,420 @@
-import type * as THREE from 'three';
-import { buildTextures, imageSize, normalizeUpload, templateCanvas, demoDieline } from '../art';
+import { buildTextures } from '../art';
 import { buildBox, type BuiltBox } from '../box';
-import { clearDraft, deleteDrop, draftCopy, getDrop, listDropMeta, loadDraft, newDrop, saveDraft, saveDrop, slugify } from '../db';
-import { action, confirmSheet, sheet } from '../sheet';
-import { dielineRects } from '../layout';
-import { createStage } from '../stage';
-import { FACES, FACE_LABEL, STATUS_LABEL, safeUrl, type Drop, type Face, type Finish, type Status } from '../types';
+import {
+  adminKey, api, ApiError, CARD_FINISH_LABEL, CONDITION_LABEL, setAdminKey,
+  type CardFinish, type CardSummary, type Condition, type DeckBox, type DeckBoxInput, type Item, type ItemInput,
+} from '../api';
 import { go } from '../main';
-import { announce, fmtDate, h, icon, share, toast } from '../ui';
-import { REMOTE } from '../remote';
-import { sb } from '../sb';
-import { makeOg } from '../og';
-
-export const FINISH_LABEL: Record<Finish, string> = { matte: 'Fosco', satin: 'Acetinado', gloss: 'Brilho' };
-const STEPS = ['Identidade', 'Caixa', 'Arte', 'Ficha'] as const;
-/** Temas da Alternazero (a partir dos nomes dos drops) para sugerir como tag, além das já usadas. */
-const THEME_TAGS = ['halloween', 'alquimia', 'julgamento', 'insetos', 'mecha', 'investigação', 'horror', 'anime', 'ocultismo', 'cyber', 'gótico', 'corpo'];
-/** Itens que a Alternazero põe na caixa além da roupa (acessórios e embalagem), como atalhos de um toque. */
-const ITEM_SUGGEST = ['Cartela de adesivos', 'Pin Rubedo', 'Caderno Grande Obra', 'Boné Aniquilação', 'Gorro O Fruto', 'Ziplock da marca', 'Cartão numerado'];
-/** Medidas prontas (mm): largura × altura × profundidade. */
-const PRESETS: [string, [number, number, number]][] = [['Padrão', [200, 300, 60]], ['Compacta', [150, 200, 50]], ['Larga', [250, 350, 80]], ['Quadrada', [200, 200, 80]]];
-
-const NO_EDITOR = 'Esta conta entrou, mas ainda não é editora. Inclua o e-mail na tabela admins do Supabase.';
-const isEditor = async () => (await sb.rpc('is_admin')).data === true;
-export function saveError(e: any): string {
-  const m = String(e?.message ?? e ?? '');
-  if (e?.code === '42501' || /row-level security|unauthori[sz]ed|403/i.test(m)) return 'Sem permissão de editor para salvar.';
-  return m ? `Não foi possível salvar: ${m.slice(0, 90)}` : 'Não foi possível salvar.';
-}
-
-export async function loginGate(root: HTMLElement): Promise<boolean> {
-  if (!REMOTE) return true;
-  const back = () => h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar ao acervo');
-  if ((await sb.auth.getSession()).data.session) {
-    if (await isEditor()) return true;
-    const out = h('button', { class: 'ghost', type: 'button', onclick: async () => { out.disabled = true; await sb.auth.signOut(); go('/admin'); } }, 'Sair e usar outra conta');
-    root.append(h('div', { class: 'gate' }, h('div', { class: 'login' },
-      h('p', { class: 'eyebrow' }, 'Editor'), h('h2', {}, 'Sem acesso'),
-      h('p', { role: 'alert' }, NO_EDITOR), out, back())));
-    return false;
-  }
-  const msg = h('p', { class: 'err', role: 'alert' });
-  const email = h('input', { type: 'email', placeholder: 'e-mail', autocomplete: 'username', name: 'email', required: true, ariaLabel: 'E-mail', inputMode: 'email', autocapitalize: 'off', spellcheck: false });
-  const pass = h('input', { type: 'password', placeholder: 'senha', autocomplete: 'current-password', name: 'password', required: true, ariaLabel: 'Senha' });
-  const enter = h('button', { class: 'primary', type: 'submit' }, 'Entrar');
-  const form = h('form', { class: 'login', noValidate: true, onsubmit: async (e: Event) => {
-    e.preventDefault();
-    msg.textContent = ''; email.ariaInvalid = pass.ariaInvalid = 'false';
-    if (!email.value.trim() || !pass.value) { msg.textContent = 'Preencha e-mail e senha.'; (email.value.trim() ? pass : email).focus(); return; }
-    enter.disabled = true; enter.ariaBusy = 'true'; enter.textContent = 'Entrando…';
-    const { error } = await sb.auth.signInWithPassword({ email: email.value.trim(), password: pass.value });
-    enter.disabled = false; enter.ariaBusy = 'false'; enter.textContent = 'Entrar';
-    if (error) { msg.textContent = 'E-mail ou senha incorretos.'; pass.ariaInvalid = 'true'; pass.select(); return; }
-    go('/admin');
-  } }, h('p', { class: 'eyebrow' }, 'Acervo'), h('h2', {}, 'Editor'), email, pass, msg, enter, back());
-  root.append(h('div', { class: 'gate' }, form));
-  setTimeout(() => email.focus(), 0);
-  return false;
-}
-
-/** Casca do editor no tamanho real, mostrada na hora (nada pula quando os dados chegam). */
-function skeleton() {
-  const b = (cls: string) => h('span', { class: `sk-b ${cls}` });
-  return h('div', { class: 'ed sk', 'aria-busy': 'true' },
-    h('div', { class: 'ed-top' }, b('sk-ico'), h('div', { class: 'ed-title' }, b('sk-h'), b('sk-lbl')), b('sk-ico')),
-    h('div', { class: 'ed-steps' }, h('p', { class: 'sr-only', role: 'status' }, 'Carregando o editor…'), h('div', { class: 'sk-steps' }, b('sk-bar'), b('sk-bar'), b('sk-bar'), b('sk-bar'))),
-    h('div', { class: 'ed-stage sk-stage' }),
-    h('div', { class: 'ed-scroll' }, h('div', { class: 'step' }, b('sk-lbl'), b('sk-in'), b('sk-lbl'), b('sk-in'))),
-    h('div', { class: 'ed-foot' }, b('sk-cta')));
-}
-
-export async function adminPage(root: HTMLElement, id?: string) {
-  const sk = skeleton();
-  root.append(sk);
-  if (!(await loginGate(root))) { sk.remove(); return; }
-  const [all, existing] = await Promise.all([listDropMeta(), id ? getDrop(id) : undefined]);
-  if (!sk.isConnected) return; // trocou de rota enquanto carregava: não monta uma tela órfã (WebGL incluso)
-  const drop: Drop = existing || newDrop();
-  let isNew = !existing;
-  let key = isNew ? 'new' : drop.id;           // chave do rascunho no aparelho
-  let dirty = false, recovered = false, copied = false;
-
-  // rascunho não salvo (a página recarregou, o app fechou, "Duplicar"…)
-  const draft = await loadDraft(key);
-  if (!sk.isConnected) return;
-  if (draft && (isNew || draft.savedAt > drop.updatedAt)) {
-    const { savedAt: _s, dup, ...rest } = draft; void _s;
-    Object.assign(drop, rest, isNew ? {} : { id: drop.id });
-    recovered = dirty = true; copied = !!dup;
-  }
-  drop.tagline ??= ''; drop.concept ??= ''; drop.storeUrl ??= ''; drop.status ??= 'available';
-  if (!drop.slug && drop.name) drop.slug = slugify(drop.name);
-  // slug acompanha o nome só em drop novo cujo link ainda é o automático (renomear um drop publicado não muda o link)
-  let slugTouched = !isNew || (!!drop.slug && drop.slug !== slugify(drop.name));
-  /** Recolocam nos campos o valor do drop (voltando do cache, trocando de preset, etc.). */
-  const binders: (() => void)[] = [];
-  const syncAll = () => binders.forEach((f) => f());
-
-  // ---------- prévia 3D ----------
-  const previewHost = h('div', { class: 'stage' });
-  const warnText = h('span');
-  const warn = h('div', { class: 'notice', role: 'status' });
-  const stage = createStage(previewHost, { autoRotate: true });
-  let box: BuiltBox | null = null, texs: Partial<Record<Face, THREE.Texture>> = {};
-  let open = 0, target = 0, timer = 0, gen = 0;
-  stage.onTick((dt) => { open += (target - open) * Math.min(1, dt * 5); box?.setOpen(open); });
-
-  async function refresh() {
-    const my = ++gen;
-    const t = await buildTextures(drop, stage.renderer.capabilities.getMaxAnisotropy());
-    if (my !== gen) { Object.values(t).forEach((x) => x!.dispose()); return; }
-    box?.dispose(); Object.values(texs).forEach((x) => x!.dispose());
-    texs = t; box = buildBox({ ...drop, textures: t });
-    stage.setObject(box.group, box.size, box.frameSize); previewHost.dataset.ready = '1';
-    box.setOpen(open);
-    checkAspect();
-  }
-  const schedule = () => { clearTimeout(timer); timer = window.setTimeout(refresh, 150); };
-
-  async function checkAspect() {
-    warn.replaceChildren();
-    if (drop.artMode !== 'dieline' || !drop.art.dieline) return;
-    const { w, h: ih } = await imageSize(drop.art.dieline);
-    const { totalW, totalH } = dielineRects(drop.w, drop.h, drop.d);
-    const diff = Math.abs(w / ih - totalW / totalH) / (totalW / totalH);
-    if (diff > 0.03) {
-      warnText.textContent = `A proporção da arte (${w} × ${ih} px) difere da faca (${totalW} × ${totalH} mm): ela será esticada. Baixe o gabarito para conferir.`;
-      warn.replaceChildren(icon('alert', 18), warnText);
-    }
-  }
-
-  // ---------- rascunho automático ----------
-  let draftT = 0;
-  const persist = () => { dirty = true; clearTimeout(draftT); draftT = window.setTimeout(() => { if (dirty) saveDraft(key, drop); }, 350); };
-  // sair da página (recarregar, trocar de app, fechar) grava na hora o que ainda estava esperando o intervalo
-  const flush = () => { if (dirty) { clearTimeout(draftT); saveDraft(key, drop); } };
-  const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
-  addEventListener('pagehide', flush); document.addEventListener('visibilitychange', onHide);
-
-  // ---------- campos ----------
-  const field = (label: string, el: HTMLElement, hint?: string) =>
-    h('label', { class: 'field' }, h('span', {}, label), el, hint ? h('small', { class: 'hint' }, hint) : null);
-  const titleSub = h('small', {});
-  const renderTitle = () => { titleSub.textContent = drop.name.trim() || 'Sem nome'; };
-  const nameErr = h('p', { class: 'field-err', id: 'err-name', hidden: true });
-  const linkHint = h('small', { class: 'hint' });
-  const renderLink = () => { linkHint.textContent = `Link: /c/${drop.slug || slugify(drop.name) || 'nome-do-drop'}`; };
-  const nameIn = h('input', { name: 'drop-name', value: drop.name, placeholder: 'Mutações', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', enterkeyhint: 'next', 'aria-describedby': 'err-name',
-    oninput: () => {
-      drop.name = nameIn.value;
-      if (!slugTouched) { drop.slug = slugify(nameIn.value); slugIn.value = drop.slug; }
-      if (nameIn.value.trim()) { nameErr.hidden = true; nameIn.ariaInvalid = 'false'; }
-      renderTitle(); renderLink();
-    } });
-  binders.push(() => { nameIn.value = drop.name; renderTitle(); renderLink(); });
-  const text = (label: string, key: 'subtitle' | 'artist', ph = '') => {
-    const i = h('input', { name: `drop-${key}`, value: drop[key], placeholder: ph, autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', enterkeyhint: 'next', oninput: () => { drop[key] = i.value; } });
-    binders.push(() => { i.value = drop[key]; });
-    return field(label, i);
-  };
-  const slugIn = h('input', { name: 'slug', value: drop.slug, placeholder: 'mutacoes', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: false, enterkeyhint: 'done',
-    oninput: () => { slugTouched = true; drop.slug = slugify(slugIn.value); renderLink(); } });
-  binders.push(() => { slugIn.value = drop.slug; });
-  const dateIn = h('input', { name: 'date', type: 'date', value: drop.date, oninput: () => { drop.date = dateIn.value; } });
-  binders.push(() => { dateIn.value = drop.date; });
-
-  const num = (label: string, key: 'w' | 'h' | 'd') => {
-    const i = h('input', { name: key, type: 'number', inputMode: 'numeric', min: 10, max: 1000, step: 1, value: String(drop[key]), ariaLabel: `${label} (mm)`, enterkeyhint: 'next',
-      oninput: () => { drop[key] = Math.max(10, +i.value || 10); renderPresets(); schedule(); artRefresh(); } });
-    binders.push(() => { i.value = String(drop[key]); });
-    return h('label', { class: 'field' }, h('span', {}, label), h('span', { class: 'unit', 'data-unit': 'mm' }, i));
-  };
-  const dims = h('div', { class: 'grid3' }, num('Largura', 'w'), num('Altura', 'h'), num('Profundidade', 'd'));
-  const chips = PRESETS.map(([name, [w, hh, d]]) => h('button', { class: 'chip', type: 'button', 'data-dims': `${w}x${hh}x${d}`, onclick: () => {
-    drop.w = w; drop.h = hh; drop.d = d; syncAll(); renderPresets(); schedule(); artRefresh(); persist();
-  } }, `${name} `, h('small', {}, `${w}×${hh}×${d}`)));
-  const renderPresets = () => chips.forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.dims === `${drop.w}x${drop.h}x${drop.d}`)));
-
-  /** Escolha entre poucas opções, de um toque (no lugar do select): grupo de rádio acessível. */
-  const seg = <T extends string>(label: string, key: 'finish' | 'openMode' | 'artMode' | 'status', opts: [T, string][], after?: () => void) => {
-    const btns = opts.map(([v, l]) => h('button', { type: 'button', role: 'radio', 'data-v': v, onclick: () => { (drop as any)[key] = v; paint(); after?.(); schedule(); persist(); } }, l));
-    const paint = () => btns.forEach((b) => b.setAttribute('aria-checked', String((drop as any)[key] === b.dataset.v)));
-    binders.push(paint); paint();
-    return h('div', { class: 'field' }, h('span', { id: `lbl-${key}` }, label), h('div', { class: 'seg', role: 'radiogroup', 'aria-labelledby': `lbl-${key}` }, ...btns));
-  };
-  const color = (label: string, key: 'inner' | 'tissue') => {
-    const code = h('code', { 'aria-hidden': 'true' }, drop[key]);
-    const i = h('input', { name: key, type: 'color', value: drop[key], oninput: () => { drop[key] = i.value; code.textContent = i.value; schedule(); } });
-    binders.push(() => { i.value = drop[key]; code.textContent = drop[key]; });
-    return h('label', { class: 'field' }, h('span', {}, label), h('div', { class: 'swatch' }, i, code));
-  };
-  const itemsTa = h('textarea', { name: 'items', rows: 3, placeholder: 'Uma por linha', value: drop.items.join('\n'), autocorrect: 'off', oninput: () => { drop.items = itemsTa.value.split('\n').map((s) => s.trim()).filter(Boolean); } });
-  const tagsIn = h('input', { name: 'tags', value: drop.tags.join(', '), placeholder: 'horror, anime, ocultismo', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', enterkeyhint: 'done', oninput: () => { drop.tags = tagsIn.value.split(',').map((s) => s.trim()).filter(Boolean); } });
-  binders.push(() => { itemsTa.value = drop.items.join('\n'); tagsIn.value = drop.tags.join(', '); renderSuggest(); renderItemSuggest(); });
-
-  // sugestões de tags: as já usadas nos outros drops (mais comuns primeiro) e os temas da marca; um toque adiciona
-  const used = new Map<string, number>();
-  for (const d of all) for (const t of d.tags ?? []) used.set(t, (used.get(t) ?? 0) + 1);
-  const pool = [...new Set([...[...used.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t), ...THEME_TAGS])];
-  const suggest = h('div', { class: 'chips', role: 'group', ariaLabel: 'Sugestões' });
-  function renderSuggest() {
-    const have = new Set(drop.tags.map((t) => t.toLowerCase()));
-    // enquanto digita, filtra pelo termo; fora do campo (tags completas) mostra as sugestões gerais
-    const q = document.activeElement === tagsIn ? tagsIn.value.split(',').pop()!.trim().toLowerCase() : '';
-    const list = pool.filter((t) => !have.has(t.toLowerCase()) && (!q || t.toLowerCase().includes(q))).slice(0, 10);
-    suggest.replaceChildren(...list.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => {
-      drop.tags = [...drop.tags.filter((x) => x.toLowerCase() !== q), t]; tagsIn.value = drop.tags.join(', ');
-      renderSuggest(); persist();
-    } }, `+ ${t}`)));
-    suggest.hidden = !list.length;
-  }
-  tagsIn.addEventListener('input', renderSuggest); tagsIn.addEventListener('blur', () => setTimeout(renderSuggest, 150));
-  // itens da caixa: os da marca primeiro, depois os já usados nos outros drops; um toque acrescenta uma linha
-  const itemPool = [...new Set([...ITEM_SUGGEST, ...all.flatMap((d) => d.items ?? [])])];
-  const itemSuggest = h('div', { class: 'chips', role: 'group', ariaLabel: 'Itens comuns' });
-  function renderItemSuggest() {
-    const have = new Set(drop.items.map((x) => x.toLowerCase()));
-    const list = itemPool.filter((t) => !have.has(t.toLowerCase())).slice(0, 8);
-    itemSuggest.replaceChildren(...list.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => {
-      drop.items = [...drop.items, t]; itemsTa.value = drop.items.join('\n'); renderItemSuggest(); fitTa(itemsTa); persist();
-    } }, `+ ${t}`)));
-    itemSuggest.hidden = !list.length;
-  }
-  const fitTa = (ta: HTMLTextAreaElement) => { ta.style.height = 'auto'; ta.style.height = `${ta.scrollHeight + 2}px`; };
-  itemsTa.addEventListener('input', () => { renderItemSuggest(); fitTa(itemsTa); });
-  const taglineIn = h('input', { name: 'tagline', value: drop.tagline, placeholder: 'Você pode correr, mas não pode se esconder.', autocomplete: 'off', enterkeyhint: 'next', oninput: () => { drop.tagline = taglineIn.value; } });
-  const conceptTa = h('textarea', { name: 'concept', rows: 4, value: drop.concept, placeholder: 'A história do drop, em poucas linhas.', oninput: () => { drop.concept = conceptTa.value; } });
-  const storeErr = h('p', { class: 'field-err', id: 'err-store', hidden: true });
-  const storeIn = h('input', { name: 'storeUrl', type: 'url', inputMode: 'url', value: drop.storeUrl, placeholder: 'https://www.alternazero.com/lancamentos/…', autocomplete: 'off', autocapitalize: 'none', spellcheck: false, enterkeyhint: 'done', 'aria-describedby': 'err-store',
-    oninput: () => { drop.storeUrl = storeIn.value.trim(); storeErr.hidden = true; storeIn.ariaInvalid = 'false'; } });
-  binders.push(() => { taglineIn.value = drop.tagline ?? ''; conceptTa.value = drop.concept ?? ''; storeIn.value = drop.storeUrl ?? ''; });
-
-  // ---------- arte ----------
-  const artBox = h('div', { class: 'artbox' });
-  const urls: string[] = [];
-  const thumbUrl = (b: Blob) => { const u = URL.createObjectURL(b); urls.push(u); return u; };
-  /** Seletor de imagem: área clicável/arrastável, com miniatura e nome do arquivo. */
-  const filePicker = (label: string, key: 'dieline' | Face) => {
-    const thumb = h('span', { class: 'thumb' }, icon('image', 22));
-    const title = h('b');
-    const sub = h('small');
-    const show = (name?: string) => {
-      const b = drop.art[key];
-      thumb.classList.toggle('has', !!b);
-      thumb.style.backgroundImage = b ? `url(${thumbUrl(b)})` : '';
-      title.textContent = b ? (name ?? 'Imagem enviada') : 'Escolher imagem';
-      sub.textContent = b ? 'Toque para trocar' : 'ou arraste o arquivo aqui';
-      if (matchMedia('(hover: hover) and (pointer: fine)').matches && b) sub.textContent = 'Clique ou arraste para trocar';
-    };
-    const take = async (f?: File | null) => {
-      if (!f) return;
-      if (!f.type.startsWith('image/')) { toast('Envie um arquivo de imagem (PNG, JPG ou WEBP).', 'error'); return; }
-      title.textContent = 'Carregando…';
-      try { drop.art[key] = await normalizeUpload(f); } catch { toast('Não foi possível ler essa imagem.', 'error'); show(); return; }
-      show(f.name); refresh(); persist();
-    };
-    const inp = h('input', { type: 'file', name: `art-${key}`, accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/heic,image/heif', ariaLabel: label, onchange: () => take(inp.files?.[0]) });
-    const zone = h('label', { class: 'drop' }, inp, thumb, h('span', { class: 'dt' }, h('span', { class: 'lbl' }, label), title, sub));
-    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
-    zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); take(e.dataTransfer?.files[0]); });
-    show();
-    return zone;
-  };
-  function renderArt() {
-    artBox.replaceChildren();
-    if (drop.artMode === 'dieline') {
-      const r = dielineRects(drop.w, drop.h, drop.d);
-      artBox.append(
-        filePicker('Arte planificada (faca em cruz)', 'dieline'),
-        h('p', { class: 'hint' }, `Proporção da arte: ${r.totalW} × ${r.totalH} mm, em qualquer resolução.`),
-        h('div', { class: 'row2' },
-          h('button', { class: 'ghost sm', type: 'button', onclick: () => saveImage(templateCanvas(drop.w, drop.h, drop.d), `gabarito-${drop.slug || 'caixa'}-${drop.w}x${drop.h}x${drop.d}.png`) }, icon('download', 18), 'Baixar gabarito'),
-          h('button', { class: 'ghost sm', type: 'button', onclick: async (e: Event) => {
-            const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
-            drop.art.dieline = await demoDieline(drop.w, drop.h, drop.d, drop.name || 'Drop', true, Date.now() % 1000);
-            renderArt(); refresh(); persist();
-          } }, 'Usar arte de exemplo')));
-    } else {
-      artBox.append(h('div', { class: 'face-grid' }, ...FACES.map((f) => filePicker(FACE_LABEL[f], f))));
-    }
-  }
-  let artT = 0;
-  const artRefresh = () => { clearTimeout(artT); artT = window.setTimeout(renderArt, 120); };
-  renderArt();
-
-  const pubIn = h('input', { type: 'checkbox', name: 'published', checked: drop.published, onchange: () => { drop.published = pubIn.checked; } });
-  binders.push(() => { pubIn.checked = drop.published; });
-  renderTitle(); renderLink(); renderPresets(); renderSuggest(); renderItemSuggest();
-
-  // ---------- passos ----------
-  const hasArt = () => (drop.artMode === 'dieline' ? !!drop.art.dieline : FACES.some((f) => drop.art[f]));
-  const noArt = h('div', { class: 'notice', role: 'status' }, icon('alert', 18), h('span', {}, 'Ainda sem arte: a caixa aparece cinza no acervo.'));
-  const more = (...kids: HTMLElement[]) => h('details', { class: 'more' }, h('summary', {}, 'Mais opções'), h('div', { class: 'more-body' }, ...kids));
-  const sections = [
-    h('section', { class: 'step', 'data-step': '0', 'aria-labelledby': 'st-0' },
-      h('h3', { id: 'st-0', tabIndex: -1 }, 'Como se chama?'),
-      h('div', { class: 'field' }, field('Nome', nameIn, undefined), nameErr, linkHint),
-      text('Subtítulo', 'subtitle', 'Drop 07'),
-      field('Lançamento', dateIn),
-      more(text('Artista', 'artist'), field('Link (slug)', slugIn, 'Gerado do nome; mude só se precisar.'))),
-    h('section', { class: 'step', 'data-step': '1', 'aria-labelledby': 'st-1' },
-      h('h3', { id: 'st-1', tabIndex: -1 }, 'Tamanho e abertura'),
-      h('div', { class: 'chips', role: 'group', 'aria-label': 'Medidas prontas' }, ...chips),
-      dims,
-      seg('Abertura', 'openMode', [['top', 'Tampa'], ['book', 'Livro']]),
-      more(seg('Acabamento', 'finish', [['matte', 'Fosco'], ['satin', 'Acetinado'], ['gloss', 'Brilho']]),
-           h('div', { class: 'grid2' }, color('Cor interna', 'inner'), color('Papel de seda', 'tissue')))),
-    h('section', { class: 'step', 'data-step': '2', 'aria-labelledby': 'st-2' },
-      h('h3', { id: 'st-2', tabIndex: -1 }, 'Arte da caixa'),
-      seg('Formato da arte', 'artMode', [['dieline', 'Faca única'], ['faces', 'Uma por face']], renderArt),
-      artBox, warn),
-    h('section', { class: 'step', 'data-step': '3', 'aria-labelledby': 'st-3' },
-      h('h3', { id: 'st-3', tabIndex: -1 }, 'A ficha'),
-      noArt,
-      field('Frase de destaque', taglineIn),
-      field('Conceito', conceptTa),
-      h('div', { class: 'field' }, field('Dentro da caixa', itemsTa), itemSuggest),
-      h('div', { class: 'field' }, field('Tags', tagsIn), suggest),
-      seg('Status', 'status', Object.entries(STATUS_LABEL) as [Status, string][]),
-      h('div', { class: 'field' }, field('Link da loja', storeIn), storeErr),
-      h('label', { class: 'switch' }, pubIn, h('span', {}, h('b', {}, 'Publicado'), h('small', {}, 'Aparece no acervo e no link')))),
-  ];
-  // ---------- depois de salvar: "Pronto" (o que acabou de subir) ----------
-  const doneEl = h('section', { class: 'step done-step', hidden: true, 'aria-labelledby': 'st-done' });
-  let isDone = false;
-  function showDone() {
-    isDone = true; ed.classList.add('is-done');
-    sections.forEach((x) => { x.hidden = true; }); doneEl.hidden = false;
-    stepBtns.forEach((b) => { b.classList.add('done'); b.classList.remove('cur'); b.removeAttribute('aria-current'); });
-    ed.dataset.stage = '1';
-    const url = `${location.origin}/c/${drop.slug}`;
-    const metaBits = [drop.subtitle, drop.date && fmtDate(drop.date), `${drop.w} × ${drop.h} × ${drop.d} mm`, drop.status && STATUS_LABEL[drop.status]].filter(Boolean) as string[];
-    doneEl.replaceChildren(
-      h('p', { class: `done-state ${drop.published ? 'live' : ''}` }, drop.published ? 'No ar no acervo' : 'Salvo como rascunho'),
-      h('h3', { id: 'st-done', tabIndex: -1 }, drop.name),
-      h('p', { class: 'meta' }, ...metaBits.map((t) => h('span', {}, t))),
-      ...(drop.tagline ? [h('p', { class: 'tagline' }, `“${drop.tagline}”`)] : []),
-      h('div', { class: 'done-link' },
-        h('span', { class: 'sel' }, `/c/${drop.slug}`),
-        h('button', { class: 'ghost sm', type: 'button', onclick: () => { void share(drop.name, `Veja a caixa ${drop.name} em 3D`, url); } }, icon('share', 18), 'Compartilhar')),
-      ...(drop.published ? [] : [h('p', { class: 'hint' }, 'Rascunho: só aparece no acervo depois de publicado.')]),
-      h('div', { class: 'act-list done-more' },
-        h('a', { class: 'act', href: '/admin/novo', 'data-link': true }, icon('plus', 20), h('span', { class: 'act-tx' }, h('b', {}, 'Criar outro drop'), h('small', {}, 'Começa um drop do zero.'))),
-        h('a', { class: 'act', href: '/admin', 'data-link': true }, icon('list', 20), h('span', { class: 'act-tx' }, h('b', {}, 'Ver todos os drops'), h('small', {}, 'Volta ao painel com os lançamentos.')))));
-    foot.replaceChildren(
-      h('button', { class: 'ghost', type: 'button', 'data-testid': 'edit-again', onclick: () => show(0) }, 'Editar'),
-      drop.published
-        ? h('button', { class: 'primary', type: 'button', 'data-testid': 'see', onclick: () => go(`/c/${encodeURIComponent(drop.slug)}`) }, 'Ver no acervo')
-        : h('button', { class: 'primary', type: 'button', 'data-testid': 'publish-now', onclick: () => { drop.published = true; pubIn.checked = true; void save(); } }, 'Publicar agora'));
-    scroller.scrollTop = 0;
-    announce(drop.published ? `${drop.name} está no ar no acervo.` : `${drop.name} salvo como rascunho.`);
-    (doneEl.querySelector('h3') as HTMLElement).focus({ preventScroll: true });
-  }
-
-  // ---------- salvar ----------
-  const saveBtn = h('button', { class: 'primary', type: 'button', 'data-testid': 'save' }, 'Salvar');
-  let saving = false;
-  const showNameError = () => { nameErr.textContent = 'Dê um nome ao drop.'; nameErr.hidden = false; nameIn.ariaInvalid = 'true'; };
-  const save = async () => {
-    if (saving) return;
-    if (!drop.name.trim()) { show(0); showNameError(); nameIn.focus(); return; }
-    if (drop.storeUrl && !safeUrl(drop.storeUrl)) {
-      show(3); storeErr.textContent = 'Use um link completo, começando com https://'; storeErr.hidden = false; storeIn.ariaInvalid = 'true'; storeIn.focus(); return;
-    }
-    if (drop.storeUrl) drop.storeUrl = safeUrl(drop.storeUrl)!;
-    saving = true; saveBtn.disabled = true; saveBtn.ariaBusy = 'true'; saveBtn.textContent = 'Salvando…';
-    const done = () => { saving = false; saveBtn.disabled = false; saveBtn.ariaBusy = 'false'; saveBtn.textContent = 'Salvar'; };
-    try {
-      await saveDrop(drop, REMOTE ? await makeOg(drop) : undefined);
-    } catch (e) { console.error(e); done(); toast(saveError(e), 'error'); return; }
-    done(); slugIn.value = drop.slug; renderLink(); toast('Salvo', 'ok');
-    clearTimeout(draftT); dirty = false; await clearDraft(key); await clearDraft(drop.id);
-    if (isNew) { isNew = false; key = drop.id; history.replaceState({}, '', `/admin/${drop.id}`); }
-    renderMode();
-    showDone();
-  };
-  saveBtn.onclick = save;
-  const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } };
-  addEventListener('keydown', onKey);
-
-  // ---------- estrutura ----------
-  let step = 0;
-  const heading = h('h2', {}, isNew ? 'Novo drop' : 'Editar drop');
-  const backLink = h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Voltar para todos os drops' }, icon('back', 22));
-  const menuBtn = h('button', { class: 'ico', type: 'button', ariaLabel: 'Mais ações', 'aria-haspopup': 'dialog', 'data-testid': 'menu', onclick: () => openMenu() }, icon('more', 22));
-  const stepBtns = STEPS.map((name, i) => h('button', { type: 'button', 'data-testid': `step-${i}`, onclick: () => { if (i > step && step === 0 && !drop.name.trim()) { showNameError(); nameIn.focus(); return; } show(i); } },
-    h('span', { class: 'bar' }), h('span', { class: 'lbl' }, h('span', { class: 'sr-only' }, 'Passo '), h('b', {}, String(i + 1)), h('span', { class: 'nm' }, ` ${name}`))));
-  const lidBtn = h('button', { class: 'ghost', type: 'button', ariaPressed: 'false', onclick: () => {
-    target = target ? 0 : 1; lidBtn.textContent = target ? 'Fechar tampa' : 'Abrir tampa'; lidBtn.ariaPressed = String(!!target);
-  } }, 'Abrir tampa');
-  const grow = h('button', { class: 'ghost grow', type: 'button', ariaLabel: 'Ampliar prévia', ariaExpanded: 'false', onclick: () => {
-    const big = ed.classList.toggle('big');
-    grow.ariaExpanded = String(big); grow.ariaLabel = big ? 'Reduzir prévia' : 'Ampliar prévia';
-    grow.replaceChildren(icon(big ? 'shrink' : 'expand', 20));
-  } }, icon('expand', 20));
-  const scroller = h('div', { class: 'ed-scroll' },
-    recovered ? h('div', { class: 'notice', role: 'status' }, icon('alert', 18), h('span', {}, copied ? 'Cópia pronta: ajuste o nome e salve. ' : 'Recuperamos o que você não tinha salvo. '),
-      h('button', { class: 'txt sm', type: 'button', onclick: async () => { clearTimeout(draftT); dirty = false; await clearDraft(key); go(location.pathname); } }, copied ? 'Cancelar' : 'Descartar')) : null,
-    ...sections, doneEl);
-  const foot = h('div', { class: 'ed-foot' });
-  const ed = h('div', { class: 'ed', 'data-mode': isNew ? 'new' : 'edit' },
-    h('header', { class: 'ed-top' }, backLink, h('div', { class: 'ed-title' }, heading, titleSub), menuBtn),
-    h('nav', { class: 'ed-steps', ariaLabel: 'Etapas' }, h('ol', {}, ...stepBtns.map((b) => h('li', {}, b)))),
-    h('div', { class: 'ed-stage', 'data-testid': 'preview' }, previewHost, h('div', { class: 'stage-bar' }, lidBtn, grow)),
-    scroller, foot);
-
-  function renderMode() {
-    heading.textContent = isNew ? 'Novo drop' : 'Editar drop';
-    ed.dataset.mode = isNew ? 'new' : 'edit';
-    if (!isDone) renderFoot();
-  }
-  /** Rodapé: um único botão principal (Continuar ou Salvar); voltar/avançar viram setas compactas. */
-  function renderFoot() {
-    const last = step === STEPS.length - 1;
-    const prev = h('button', { class: 'ghost icon-btn', type: 'button', 'data-testid': 'prev', ariaLabel: 'Passo anterior', onclick: () => show(step - 1) }, icon('back', 22));
-    const fwd = h('button', { class: 'ghost icon-btn', type: 'button', 'data-testid': 'next', ariaLabel: 'Próximo passo', onclick: () => show(step + 1) }, h('span', { class: 'flip' }, icon('back', 22)));
-    const next = h('button', { class: 'primary', type: 'button', 'data-testid': 'next', onclick: () => {
-      if (step === 0 && !drop.name.trim()) { showNameError(); nameIn.focus(); return; }
-      show(step + 1);
-    } }, 'Continuar');
-    if (!isNew) foot.replaceChildren(...(step > 0 ? [prev] : []), saveBtn, ...(last ? [] : [fwd]));
-    else foot.replaceChildren(...(step > 0 ? [prev] : []), last ? saveBtn : next);
-  }
-  function show(n: number) {
-    if (isDone) { isDone = false; ed.classList.remove('is-done'); doneEl.hidden = true; }
-    step = Math.max(0, Math.min(STEPS.length - 1, n));
-    sections.forEach((s, i) => { s.hidden = i !== step; });
-    stepBtns.forEach((b, i) => { b.classList.toggle('done', i < step); b.classList.toggle('cur', i === step); i === step ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current'); });
-    ed.dataset.step = String(step);
-    ed.dataset.stage = step === 1 || step === 2 ? '1' : '0';   // a prévia só aparece onde ela ajuda (celular)
-    if (step === 3) { noArt.hidden = hasArt(); requestAnimationFrame(() => fitTa(itemsTa)); }
-    renderFoot();
-    scroller.scrollTop = 0;
-    announce(`Passo ${step + 1} de ${STEPS.length}: ${STEPS[step]}`);
-  }
-
-  // ---------- menu de ações (folha; cada ação explica o que faz e pede confirmação quando muda algo) ----------
-  function openMenu() {
-    const run = async (fn: () => unknown) => { await m.close(); m.el.remove(); await fn(); };
-    const m = sheet('Ações',
-      action('Todos os drops', 'Volta ao painel com os lançamentos. O que não foi salvo fica guardado no aparelho.', 'list', () => run(() => go('/admin')), { testid: 'act-all' }),
-      !isNew ? action('Novo drop', 'Começa um drop do zero.', 'plus', () => run(() => go('/admin/novo')), { testid: 'act-new' }) : null,
-      action('Duplicar drop', 'Cria uma cópia em rascunho, com a mesma arte, para ajustar.', 'copy', () => run(duplicate), { testid: 'act-dup' }),
-      !isNew && drop.published ? action('Ver no acervo', `Abre a página pública /c/${drop.slug}.`, 'external', () => run(() => go(`/c/${encodeURIComponent(drop.slug)}`)), { testid: 'act-view' }) : null,
-      !isNew ? action('Excluir drop', 'Apaga o drop, a arte e o link. Não dá para desfazer.', 'trash', () => run(remove), { danger: true, testid: 'act-del' }) : null,
-      h('button', { type: 'button', class: 'act cancel', onclick: () => void m.close() }, 'Cancelar'));
-    m.el.addEventListener('close', () => m.el.remove(), { once: true });
-    m.open();
-  }
-  async function remove() {
-    const ok = await confirmSheet({ title: `Excluir "${drop.name}"?`, body: `Apaga o drop, a arte e o link /c/${drop.slug}. Não dá para desfazer.`, confirm: 'Excluir', danger: true });
-    if (!ok) return;
-    await deleteDrop(drop.id); await clearDraft(drop.id); toast('Drop excluído'); go('/admin');
-  }
-  async function duplicate() {
-    const ok = await confirmSheet({ title: `Duplicar "${drop.name.trim() || 'este drop'}"?`, body: 'Cria uma cópia em rascunho, com a mesma arte e ficha. Ela abre no editor para você ajustar o nome e salvar.', confirm: 'Duplicar' });
-    if (!ok) return;
-    await draftCopy(drop);
-    toast('Cópia criada: ajuste e salve');
-    if (isNew) go(location.pathname); else go('/admin/novo');
-  }
-
-  // ---------- teclado e tela ----------
-  // O editor ocupa só a área visível (acima do teclado): rodapé sempre à mão, nada grudado/sobreposto.
-  const vv = window.visualViewport;
-  const size = () => { if (!vv) return; ed.style.setProperty('--vvh', `${vv.height}px`); ed.style.setProperty('--vvt', `${vv.offsetTop}px`); };
-  vv?.addEventListener('resize', size); vv?.addEventListener('scroll', size); size();
-  const coarse = matchMedia('(pointer: coarse)');
-  const NO_KB = new Set(['checkbox', 'radio', 'color', 'file', 'date', 'range', 'button', 'submit']);
-  const typesText = (el: Element | null) => el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !NO_KB.has(el.type));
-  let typT = 0;
-  ed.addEventListener('focusin', (e) => {
-    const t = e.target as HTMLElement;
-    if (coarse.matches && typesText(t)) { clearTimeout(typT); ed.classList.add('typing'); setTimeout(() => t.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }), 250); }
-  });
-  ed.addEventListener('focusout', () => {
-    clearTimeout(typT);
-    typT = window.setTimeout(() => { if (!typesText(document.activeElement)) ed.classList.remove('typing'); }, 150);
-  });
-  // Enter num campo avança o passo (como o "próximo" do teclado do celular)
-  ed.addEventListener('keydown', (e) => {
-    const t = e.target as HTMLElement;
-    if (e.key !== 'Enter' || !(t instanceof HTMLInputElement) || NO_KB.has(t.type)) return;
-    e.preventDefault();
-    if (step === 0 && !drop.name.trim()) { showNameError(); nameIn.focus(); return; }
-    // só campos à vista: fora de "Mais opções" fechado (o Chrome ainda dá caixa a esses campos)
-    const fields = [...sections[step].querySelectorAll<HTMLElement>('input, textarea')].filter((f) => typesText(f) && f.offsetParent && !f.closest('details:not([open])'));
-    const nextField = fields[fields.indexOf(t) + 1];
-    if (nextField) { nextField.focus(); return; }
-    t.blur();
-    if (step < STEPS.length - 1) show(step + 1);
-  });
-  scroller.addEventListener('input', persist); scroller.addEventListener('change', persist);
-
-  // Voltando pelo cache do navegador (ex.: depois do gabarito no iPhone) o Safari apaga os campos autocomplete=off:
-  // recoloca neles o que o drop em memória guarda.
-  const onShow = (e: PageTransitionEvent) => { if (e.persisted) syncAll(); };
-  addEventListener('pageshow', onShow);
-
-  show(0);
-  sk.replaceWith(ed);
-  refresh();
-  return () => {
-    clearTimeout(timer); clearTimeout(artT); clearTimeout(typT); clearTimeout(draftT);
-    if (dirty) saveDraft(key, drop);
-    removeEventListener('keydown', onKey); removeEventListener('pageshow', onShow);
-    removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', onHide);
-    vv?.removeEventListener('resize', size); vv?.removeEventListener('scroll', size);
-    document.querySelectorAll('dialog.sheet-dlg').forEach((x) => x.remove());
-    urls.forEach((u) => URL.revokeObjectURL(u));
-    stage.dispose(); box?.dispose(); Object.values(texs).forEach((t) => t!.dispose());
-  };
-}
+import { action, confirmSheet, sheet, type Sheet } from '../sheet';
+import { boxToDrop, ensureArt } from '../showcase';
+import { createStage } from '../stage';
+import { safeHex } from '../types';
+import { announce, h, icon, toast } from '../ui';
 
 /**
- * Celular/tablet: folha de compartilhar do sistema (Salvar imagem / Arquivos), sem sair do editor.
- * No iPhone o download comum abria a imagem no lugar da página. Gerado de forma síncrona para manter o
- * "gesto do usuário" que o navigator.share exige. Computador: download normal.
+ * Painel da bancada (sem conta): a pessoa digita a chave de admin da API, que fica só neste navegador.
+ *   /admin              caixas e cartas
+ *   /admin/caixa/nova   nova caixa de deck
+ *   /admin/caixa/:slug  editar caixa
  */
-function saveImage(canvas: HTMLCanvasElement, name: string) {
-  const bin = atob(canvas.toDataURL('image/png').split(',')[1]);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const file = new File([bytes], name, { type: 'image/png' });
-  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [file] })) {
-    navigator.share({ files: [file], title: name }).catch((e) => { if (e?.name !== 'AbortError') download(file, name); });
-    return;
+type Cleanup = () => void;
+
+const SLUG = /^[a-z0-9-]+$/;
+export const slugify = (s: string) =>
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 120);
+
+/** Mensagem curta para cada falha da API. */
+function failText(e: unknown) {
+  if (e instanceof ApiError) {
+    if (e.status === 0) return 'O servidor não respondeu. Ele pode estar acordando; tente de novo em um minuto.';
+    if (e.status === 401) return 'A chave de admin não confere.';
+    if (e.status === 503) return 'O servidor ainda não tem uma chave de admin configurada.';
+    return e.message;
   }
-  download(file, name);
+  return 'Algo deu errado. Tente de novo.';
 }
-function download(b: Blob, name: string) {
-  const a = h('a', { href: URL.createObjectURL(b), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+/** Chave recusada: esquece e volta para a tela da chave. */
+function fail(e: unknown) {
+  console.error(e);
+  toast(failText(e), 'error');
+  if (e instanceof ApiError && e.status === 401) { setAdminKey(''); go('/admin'); }
+}
+
+/* ---------------- chave ---------------- */
+
+function keyGate(root: HTMLElement, done: () => void) {
+  const msg = h('p', { class: 'err', role: 'alert' });
+  const key = h('input', {
+    type: 'password', name: 'admin-key', placeholder: 'chave de admin', autocomplete: 'current-password', required: true,
+    ariaLabel: 'Chave de admin', autocapitalize: 'off', spellcheck: false, 'data-testid': 'admin-key',
+  });
+  const enter = h('button', { class: 'primary', type: 'submit' }, 'Entrar');
+  const gate = h('div', { class: 'gate' });
+  const form = h('form', { class: 'login', noValidate: true, onsubmit: async (e: Event) => {
+    e.preventDefault();
+    msg.textContent = ''; key.ariaInvalid = 'false';
+    const v = key.value.trim();
+    if (!v) { msg.textContent = 'Digite a chave.'; key.focus(); return; }
+    enter.disabled = true; enter.ariaBusy = 'true'; enter.textContent = 'Conferindo…';
+    setAdminKey(v);
+    try { await api.checkKey(); }
+    catch (err) {
+      setAdminKey('');
+      msg.textContent = failText(err); key.ariaInvalid = 'true'; key.select();
+      enter.disabled = false; enter.ariaBusy = 'false'; enter.textContent = 'Entrar';
+      return;
+    }
+    gate.remove(); done();
+  } },
+    h('p', { class: 'eyebrow' }, 'Bancada'), h('h2', {}, 'Editor'),
+    h('p', {}, 'Digite a chave de admin do servidor. Ela fica guardada só neste navegador.'),
+    key, msg, enter, h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar à bancada'));
+  gate.append(form);
+  root.append(gate);
+  setTimeout(() => key.focus(), 0);
+}
+
+export async function adminPage(root: HTMLElement, sub: string[]): Promise<Cleanup> {
+  let cleanup: Cleanup | undefined, gone = false;
+  const open = async () => {
+    const c = sub[0] === 'caixa' && sub[1] ? await boxEditor(root, sub[1] === 'nova' ? undefined : decodeURIComponent(sub[1])) : await hub(root);
+    if (gone) c(); else cleanup = c;
+  };
+  if (!adminKey()) keyGate(root, () => void open());
+  else await open();
+  return () => { gone = true; cleanup?.(); };
+}
+
+/* ---------------- campos ---------------- */
+
+const field = (label: string, input: HTMLElement, hint?: string) =>
+  h('label', { class: 'field' }, h('span', {}, label), input, hint ? h('small', { class: 'hint' }, hint) : null);
+function select<T extends string>(name: string, opts: Record<T, string> | [T, string][], value: T) {
+  const list = Array.isArray(opts) ? opts : (Object.entries(opts) as [T, string][]);
+  const s = h('select', { name }, ...list.map(([v, l]) => h('option', { value: v }, l)));
+  s.value = value;
+  return s;
+}
+const num = (name: string, value: number, min: number, max: number, unit: string) =>
+  h('span', { class: 'unit', 'data-unit': unit },
+    h('input', { type: 'number', name, value: String(value), min: String(min), max: String(max), step: '1', inputMode: 'numeric', required: true }));
+function swatch(name: string, value: string, label: string) {
+  const code = h('code', {}, value);
+  const input = h('input', { type: 'color', name, value, ariaLabel: label });
+  input.addEventListener('input', () => { code.textContent = input.value; });
+  return h('label', { class: 'swatch' }, input, code);
+}
+const lowImg = (u: string | null) =>
+  u && /^https:\/\//.test(u) ? h('img', { src: u.replace(/\/high\.webp$/, '/low.webp'), alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : null;
+
+/* ---------------- painel ---------------- */
+
+async function hub(root: HTMLElement): Promise<Cleanup> {
+  const sk = h('div', { class: 'hub sk', 'aria-busy': 'true' },
+    h('div', { class: 'hub-top' }, h('span', { class: 'sk-b sk-ico' }), h('span', { class: 'sk-b sk-h' })),
+    h('div', { class: 'hub-list' }, ...Array.from({ length: 4 }, () => h('span', { class: 'sk-b hub-sk-row' }))));
+  root.append(sk);
+  const sheets: Sheet[] = [];
+  const keep = (s: Sheet) => { sheets.push(s); s.el.addEventListener('close', () => s.el.remove()); s.open(); return s; };
+
+  let boxes: DeckBox[] = [], items: Item[] = [];
+  const load = async () => { [boxes, items] = await Promise.all([api.boxes(), api.items()]); };
+  try { await load(); }
+  catch (e) {
+    if (!sk.isConnected) return () => {};
+    sk.replaceWith(h('main', { class: 'fail', role: 'alert' }, icon('alert', 28), h('h1', {}, 'Não foi possível carregar'), h('p', {}, failText(e)),
+      h('button', { class: 'primary', type: 'button', onclick: () => location.reload() }, 'Tentar de novo')));
+    return () => {};
+  }
+
+  let tab: 'caixas' | 'cartas' = new URLSearchParams(location.search).get('aba') === 'cartas' ? 'cartas' : 'caixas';
+  const count = h('p', { class: 'hub-count' });
+  const list = h('div', { class: 'hub-list', role: 'list', 'data-testid': 'hub-list' });
+  const segBtns = (['caixas', 'cartas'] as const).map((t) => h('button', {
+    type: 'button', role: 'radio', 'data-tab': t,
+    onclick: () => { tab = t; history.replaceState({}, '', t === 'cartas' ? '/admin?aba=cartas' : '/admin'); render(); },
+  }, t === 'caixas' ? 'Caixas' : 'Cartas'));
+  const seg = h('div', { class: 'seg hub-seg', role: 'radiogroup', ariaLabel: 'Mostrar' }, ...segBtns);
+  const newBtn = () => h('button', { class: 'primary hub-new', type: 'button', 'data-testid': 'hub-new', onclick: () => (tab === 'caixas' ? go('/admin/caixa/nova') : addCard()) });
+  const newBtns = [newBtn(), newBtn()];
+  const out = h('button', { class: 'txt', type: 'button', 'data-testid': 'admin-out', onclick: () => { setAdminKey(''); go('/'); } }, 'Sair');
+  const prices = h('button', { class: 'txt', type: 'button', 'data-testid': 'refresh-prices', onclick: () => void refreshPrices() }, 'Atualizar preços');
+
+  const el = h('div', { class: 'hub', 'data-testid': 'hub' },
+    h('header', { class: 'hub-top' },
+      h('a', { class: 'ico', href: '/', 'data-link': true, ariaLabel: 'Ver a bancada pública', 'data-tip': 'Bancada pública' }, icon('back', 22)),
+      h('div', { class: 'hub-title' }, h('h1', {}, 'Bancada'), count),
+      prices, out, h('span', { class: 'hub-new-top' }, newBtns[0])),
+    seg, list,
+    h('div', { class: 'hub-foot' }, newBtns[1]));
+  if (!sk.isConnected) return () => {};
+  sk.replaceWith(el);
+
+  const copiesIn = (b: DeckBox) => items.filter((i) => i.deckBoxId === b.id).reduce((n, i) => n + i.quantity, 0);
+  const reload = async () => { try { await load(); render(); } catch (e) { fail(e); } };
+
+  function boxRow(b: DeckBox) {
+    const n = copiesIn(b);
+    const thumb = h('span', { class: 'hub-thumb', 'aria-hidden': 'true', style: `--in:${safeHex(b.innerColor, '#1b1b22')};--ts:${safeHex(b.tissueColor, '#f2f2f2')}` });
+    return h('div', { class: 'hub-row', role: 'listitem', 'data-slug': b.slug },
+      h('a', { class: 'hub-main', href: `/admin/caixa/${encodeURIComponent(b.slug)}`, 'data-link': true, title: `Editar ${b.name}` }, thumb,
+        h('span', { class: 'hub-tx' }, h('b', {}, b.name),
+          h('small', {}, `${n} ${n === 1 ? 'carta' : 'cartas'} · ${b.widthMm}×${b.heightMm}×${b.depthMm} mm`),
+          h('span', { class: 'hub-badges' }, h('span', { class: `badge ${b.published ? 'live' : 'draft'}` }, b.published ? 'Na bancada' : 'Rascunho')))),
+      h('button', { class: 'ico', type: 'button', ariaLabel: `Opções de ${b.name}`, 'data-testid': 'box-more', onclick: () => boxMenu(b) }, icon('more', 22)));
+  }
+  function cardRow(i: Item) {
+    const where = boxes.find((b) => b.id === i.deckBoxId)?.name;
+    const bits = [i.card.setName, i.card.localId && `nº ${i.card.localId}`, CONDITION_LABEL[i.condition], i.finish !== 'NORMAL' ? CARD_FINISH_LABEL[i.finish] : null].filter(Boolean);
+    return h('div', { class: 'hub-row', role: 'listitem', 'data-id': i.id },
+      h('button', { class: 'hub-main', type: 'button', title: `Editar ${i.card.name}`, onclick: () => itemForm(i.card, i) },
+        h('span', { class: 'hub-thumb card-thumb', 'aria-hidden': 'true' }, lowImg(i.card.imageUrl)),
+        h('span', { class: 'hub-tx' }, h('b', {}, `${i.card.name}${i.quantity > 1 ? ` ×${i.quantity}` : ''}`), h('small', {}, bits.join(' · ')),
+          h('span', { class: 'hub-badges' }, h('span', { class: `badge ${where ? 'live' : 'draft'}` }, where ? `Na caixa ${where}` : 'Solta')))),
+      h('button', { class: 'ico', type: 'button', ariaLabel: `Opções de ${i.card.name}`, 'data-testid': 'card-more', onclick: () => cardMenu(i) }, icon('more', 22)));
+  }
+
+  function render() {
+    segBtns.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.tab === tab)));
+    newBtns.forEach((b) => b.replaceChildren(icon('plus', 20), tab === 'caixas' ? 'Nova caixa' : 'Adicionar carta'));
+    prices.hidden = tab !== 'cartas';
+    const copies = items.reduce((n, i) => n + i.quantity, 0);
+    count.textContent = `${boxes.length} ${boxes.length === 1 ? 'caixa' : 'caixas'} · ${copies} ${copies === 1 ? 'carta' : 'cartas'}`;
+    list.replaceChildren();
+    if (tab === 'caixas') {
+      list.append(...boxes.map(boxRow));
+      if (!boxes.length) list.append(h('p', { class: 'hub-empty' }, 'Crie a primeira caixa de deck: nome, medidas e cores. As cartas guardadas nela aparecem dentro da caixa na bancada.'));
+    } else {
+      list.append(...items.map(cardRow));
+      if (!items.length) list.append(h('p', { class: 'hub-empty' }, 'Adicione a primeira carta: busque pelo nome no catálogo e diga quantas cópias você tem.'));
+    }
+  }
+  render();
+
+  function boxMenu(b: DeckBox) {
+    const s = keep(sheet(b.name,
+      action('Editar', 'Nome, medidas, cores e descrição', 'edit', () => { void s.close(); go(`/admin/caixa/${encodeURIComponent(b.slug)}`); }),
+      action(b.published ? 'Tirar da bancada' : 'Pôr na bancada', b.published ? 'Some da página pública; nada é apagado' : 'Aparece para quem abrir a página pública', b.published ? 'minus' : 'check', async () => {
+        await s.close();
+        try { await api.updateBox(b.slug, { ...toInput(b), published: !b.published }); toast(b.published ? 'Caixa fora da bancada' : 'Caixa na bancada', 'ok'); await reload(); }
+        catch (e) { fail(e); }
+      }, { testid: 'toggle-published' }),
+      action('Excluir', 'Apaga a caixa; as cartas dela ficam soltas', 'trash', async () => {
+        await s.close();
+        const n = copiesIn(b);
+        if (!(await confirmSheet({ title: `Excluir ${b.name}?`, body: n ? `As ${n} cartas guardadas nela continuam na coleção, soltas. Não dá para desfazer.` : 'Não dá para desfazer.', confirm: 'Excluir', danger: true }))) return;
+        try { await api.deleteBox(b.slug); toast('Caixa excluída', 'ok'); await reload(); } catch (e) { fail(e); }
+      }, { danger: true, testid: 'delete-box' })));
+  }
+
+  function cardMenu(i: Item) {
+    const where = boxes.find((b) => b.id === i.deckBoxId);
+    const s = keep(sheet(i.card.name,
+      action('Editar', 'Quantidade, estado, idioma e acabamento', 'edit', () => { void s.close(); itemForm(i.card, i); }),
+      boxes.length ? action(where ? 'Trocar de caixa' : 'Guardar numa caixa', where ? `Hoje está na caixa ${where.name}` : 'Escolha a caixa de deck', 'list', () => { void s.close(); pickBox(i); }, { testid: 'store-item' }) : null,
+      where ? action('Tirar da caixa', 'A carta fica solta na bancada', 'minus', async () => {
+        await s.close();
+        try { await api.takeOut(where.slug, i.id); toast('Carta solta', 'ok'); await reload(); } catch (e) { fail(e); }
+      }, { testid: 'take-out' }) : null,
+      action('Excluir', 'Tira esta carta da coleção', 'trash', async () => {
+        await s.close();
+        if (!(await confirmSheet({ title: `Excluir ${i.card.name}?`, body: 'Sai da coleção. Não dá para desfazer.', confirm: 'Excluir', danger: true }))) return;
+        try { await api.deleteItem(i.id); toast('Carta excluída', 'ok'); await reload(); } catch (e) { fail(e); }
+      }, { danger: true, testid: 'delete-item' })));
+  }
+
+  function pickBox(i: Item) {
+    const s = keep(sheet('Guardar em', h('div', { class: 'act-list' }, ...boxes.map((b) => h('button', {
+      type: 'button', 'aria-current': String(b.id === i.deckBoxId),
+      onclick: async () => {
+        await s.close();
+        if (b.id === i.deckBoxId) return;
+        try { await api.store(b.slug, i.id); toast(`Guardada na caixa ${b.name}`, 'ok'); await reload(); } catch (e) { fail(e); }
+      },
+    }, h('span', { class: 'pk' }, b.name, h('small', {}, `${copiesIn(b)} cartas`)))))));
+  }
+
+  function addCard() {
+    const q = h('input', { type: 'search', name: 'q', placeholder: 'Nome da carta, ex.: Pikachu', autocomplete: 'off', ariaLabel: 'Buscar carta', 'data-testid': 'card-search' });
+    const status = h('p', { class: 'hint', role: 'status' }, 'Busca no catálogo do TCGdex, pelo nome em inglês.');
+    const results = h('div', { class: 'act-list', 'data-testid': 'search-results' });
+    let timer = 0, seq = 0;
+    const run = async () => {
+      const name = q.value.trim(); const my = ++seq;
+      if (name.length < 2) { results.replaceChildren(); status.textContent = 'Digite pelo menos 2 letras.'; return; }
+      status.textContent = 'Buscando…';
+      try {
+        const found = await api.search(name);
+        if (my !== seq) return;
+        status.textContent = found.length ? `${found.length} ${found.length === 1 ? 'carta' : 'cartas'}` : 'Nada com esse nome. Tente o nome em inglês.';
+        results.replaceChildren(...found.slice(0, 40).map((c) => h('button', { type: 'button', onclick: async () => { await s.close(); itemForm(c); } },
+          h('span', { class: 'hub-thumb card-thumb', 'aria-hidden': 'true' }, lowImg(c.imageUrl)),
+          h('span', { class: 'pk' }, c.name, h('small', {}, [c.id, c.localId && `nº ${c.localId}`].filter(Boolean).join(' · '))))));
+      } catch (e) { if (my === seq) status.textContent = failText(e); }
+    };
+    q.addEventListener('input', () => { clearTimeout(timer); timer = window.setTimeout(() => void run(), 350); });
+    const s = keep(sheet('Adicionar carta', h('div', { class: 'sheet-form' }, q, status), results));
+    setTimeout(() => q.focus(), 50);
+  }
+
+  function itemForm(card: CardSummary, item?: Item) {
+    const err = h('p', { class: 'field-err', role: 'alert' });
+    const qty = num('quantity', item?.quantity ?? 1, 1, 9999, 'un.');
+    const cond = select<Condition>('condition', CONDITION_LABEL, item?.condition ?? 'NEAR_MINT');
+    const lang = h('input', { name: 'language', value: item?.language ?? 'en', maxLength: 5, autocapitalize: 'off', spellcheck: false });
+    const fin = select<CardFinish>('finish', CARD_FINISH_LABEL, item?.finish ?? 'NORMAL');
+    const box = select<string>('deckBoxId', [['', 'Solta (fora de caixa)'], ...boxes.map((b) => [b.id, b.name] as [string, string])], item?.deckBoxId ?? '');
+    const notes = h('textarea', { name: 'notes', rows: 2, maxLength: 500 });
+    notes.value = item?.notes ?? '';
+    const save = h('button', { class: 'primary', type: 'submit', 'data-testid': 'item-save' }, item ? 'Salvar' : 'Adicionar');
+    const form = h('form', { class: 'sheet-form', noValidate: true, onsubmit: async (e: Event) => {
+      e.preventDefault(); err.textContent = '';
+      const n = Number((qty.firstChild as HTMLInputElement).value);
+      const l = lang.value.trim().toLowerCase();
+      if (!Number.isInteger(n) || n < 1 || n > 9999) { err.textContent = 'Quantidade de 1 a 9999.'; return; }
+      if (!/^[a-z]{2}(-[a-z]{2})?$/.test(l)) { err.textContent = 'Idioma com duas letras, ex.: en, pt, ja.'; return; }
+      const input: ItemInput = { cardId: card.id, quantity: n, condition: cond.value as Condition, language: l, finish: fin.value as CardFinish, notes: notes.value.trim() || null, deckBoxId: box.value || null };
+      save.disabled = true; save.ariaBusy = 'true';
+      try {
+        if (item) await api.updateItem(item.id, input); else await api.addItem(input);
+        await s.close(); toast(item ? 'Carta salva' : `${card.name} na coleção`, 'ok'); await reload();
+      } catch (e2) {
+        save.disabled = false; save.ariaBusy = 'false';
+        if (e2 instanceof ApiError && e2.status === 401) { await s.close(); fail(e2); } else err.textContent = failText(e2);
+      }
+    } },
+      h('div', { class: 'grid2' }, field('Quantidade', qty), field('Estado', cond)),
+      h('div', { class: 'grid2' }, field('Idioma', lang), field('Acabamento', fin)),
+      field('Caixa', box), field('Notas', notes), err, save);
+    const s = keep(sheet(card.name, form));
+  }
+
+  async function refreshPrices() {
+    if (!(await confirmSheet({ title: 'Atualizar os preços agora?', body: 'O servidor busca o preço do dia de cada carta no TCGdex. Ele já faz isso sozinho todo dia às 6h; pode levar um minuto.', confirm: 'Atualizar' }))) return;
+    prices.disabled = true; prices.textContent = 'Atualizando…';
+    try { await api.refreshPrices(); toast('Preços atualizados', 'ok'); announce('Preços atualizados'); } catch (e) { fail(e); }
+    prices.disabled = false; prices.textContent = 'Atualizar preços';
+  }
+
+  return () => { sheets.forEach((s) => s.el.remove()); };
+}
+
+const toInput = (b: DeckBox): DeckBoxInput => ({
+  slug: b.slug, name: b.name, subtitle: b.subtitle, description: b.description, widthMm: b.widthMm, heightMm: b.heightMm, depthMm: b.depthMm,
+  finish: b.finish, openMode: b.openMode, innerColor: b.innerColor, tissueColor: b.tissueColor, tags: b.tags ?? [], published: b.published,
+});
+
+/* ---------------- editor de caixa ---------------- */
+
+const BLANK: DeckBoxInput = {
+  slug: '', name: '', subtitle: null, description: null, widthMm: 72, heightMm: 96, depthMm: 40,
+  finish: 'MATTE', openMode: 'TOP', innerColor: '#3a2a6b', tissueColor: '#f2f2f2', tags: [], published: false,
+};
+
+async function boxEditor(root: HTMLElement, slug?: string): Promise<Cleanup> {
+  let base: DeckBoxInput = BLANK;
+  if (slug) {
+    try { base = toInput(await api.box(slug)); }
+    catch (e) {
+      const nf = e instanceof ApiError && e.status === 404;
+      root.append(h('main', { class: 'fail', role: 'alert' }, icon('alert', 28), h('h1', {}, nf ? 'Caixa não encontrada' : 'Não foi possível carregar'),
+        h('p', {}, nf ? 'Ela pode ter sido excluída ou mudado de endereço.' : failText(e)),
+        h('a', { class: 'primary', href: '/admin', 'data-link': true }, 'Voltar ao painel')));
+      return () => {};
+    }
+  }
+  const isNew = !slug;
+  let slugTouched = !isNew;
+
+  const name = h('input', { name: 'name', value: base.name, maxLength: 120, required: true, autocomplete: 'off', 'data-testid': 'box-name' });
+  const slugIn = h('input', { name: 'slug', value: base.slug, maxLength: 120, autocapitalize: 'off', spellcheck: false, 'data-testid': 'box-slug' });
+  const subtitle = h('input', { name: 'subtitle', value: base.subtitle ?? '', maxLength: 160 });
+  const desc = h('textarea', { name: 'description', rows: 4, maxLength: 4000 });
+  desc.value = base.description ?? '';
+  const wIn = num('widthMm', base.widthMm, 10, 2000, 'mm'), hIn = num('heightMm', base.heightMm, 10, 2000, 'mm'), dIn = num('depthMm', base.depthMm, 5, 2000, 'mm');
+  const finish = select('finish', { MATTE: 'Fosca', SATIN: 'Acetinada', GLOSS: 'Brilhante' }, base.finish);
+  const openMode = select('openMode', { TOP: 'Tampa em cima', BOOK: 'Abre como livro' }, base.openMode);
+  const inner = swatch('innerColor', safeHex(base.innerColor, '#3a2a6b'), 'Cor da caixa');
+  const tissue = swatch('tissueColor', safeHex(base.tissueColor, '#f2f2f2'), 'Cor de dentro');
+  const tags = h('input', { name: 'tags', value: (base.tags ?? []).join(', '), autocomplete: 'off', placeholder: 'ex.: elétrico, competitivo' });
+  const pub = h('input', { type: 'checkbox', name: 'published', checked: base.published, role: 'switch', 'data-testid': 'box-published' });
+  const err = h('p', { class: 'field-err', role: 'alert' });
+  const numOf = (el: HTMLElement) => Number((el.firstChild as HTMLInputElement).value);
+  const colorOf = (el: HTMLElement) => (el.firstChild as HTMLInputElement).value;
+
+  name.addEventListener('input', () => { if (!slugTouched) slugIn.value = slugify(name.value); });
+  slugIn.addEventListener('input', () => { slugTouched = true; });
+
+  const save = h('button', { class: 'primary', type: 'submit', 'data-testid': 'box-save' }, isNew ? 'Criar caixa' : 'Salvar');
+  save.setAttribute('form', 'box-form');
+  const stageHost = h('div', { class: 'stage', 'data-testid': 'box-preview' });
+  const form = h('form', { id: 'box-form', class: 'step', noValidate: true, onsubmit: (e: Event) => { e.preventDefault(); void submit(); } },
+    field('Nome', name), field('Endereço', slugIn, 'Letras minúsculas, números e hífen. Vira /c/endereço na bancada.'),
+    field('Subtítulo', subtitle),
+    h('div', { class: 'grid3' }, field('Largura', wIn), field('Altura', hIn), field('Fundo', dIn)),
+    h('p', { class: 'hint' }, 'Uma caixa para 60 cartas com capa costuma ter perto de 72 × 96 × 40 mm.'),
+    h('div', { class: 'grid2' }, field('Acabamento', finish), field('Abertura', openMode)),
+    h('div', { class: 'grid2' }, field('Cor da caixa', inner), field('Cor de dentro', tissue)),
+    field('Descrição', desc), field('Etiquetas', tags, 'Separadas por vírgula. Viram filtros na bancada.'),
+    h('label', { class: 'switch' }, pub, h('span', {}, h('b', {}, 'Na bancada'), h('small', {}, 'Mostra a caixa na página pública'))),
+    err);
+  const ed = h('div', { class: 'ed', 'data-stage': '1', 'data-testid': 'box-editor' },
+    h('header', { class: 'ed-top' },
+      h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Voltar ao painel' }, icon('back', 22)),
+      h('div', { class: 'ed-title' }, h('h2', {}, isNew ? 'Nova caixa' : 'Editar caixa'), h('small', {}, isNew ? 'Caixa de deck' : base.name))),
+    h('div', { class: 'ed-steps' }),
+    h('div', { class: 'ed-stage' }, stageHost),
+    h('div', { class: 'ed-scroll' }, form),
+    h('footer', { class: 'ed-foot' }, save));
+  root.append(ed);
+
+  /* prévia 3D com a arte procedural */
+  let stage: ReturnType<typeof createStage> | null = null;
+  try { stage = createStage(stageHost, { autoRotate: true }); } catch (e) { console.warn('sem WebGL', e); }
+  let built: BuiltBox | null = null, gen = 0, timer = 0;
+  const current = (): DeckBoxInput => ({
+    slug: slugIn.value.trim(), name: name.value.trim(), subtitle: subtitle.value.trim() || null, description: desc.value.trim() || null,
+    widthMm: numOf(wIn), heightMm: numOf(hIn), depthMm: numOf(dIn), finish: finish.value as DeckBoxInput['finish'], openMode: openMode.value as DeckBoxInput['openMode'],
+    innerColor: colorOf(inner), tissueColor: colorOf(tissue),
+    tags: [...new Set(tags.value.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 30), published: pub.checked,
+  });
+  const preview = async () => {
+    if (!stage) return;
+    const c = current(), my = ++gen;
+    if (![c.widthMm, c.heightMm, c.depthMm].every((v) => v >= 5 && v <= 2000)) return;
+    const drop = await ensureArt(boxToDrop({ ...c, slug: c.slug || 'nova', name: c.name || 'Caixa', id: '', createdAt: '', updatedAt: '' }));
+    const tex = await buildTextures(drop, 8, 1024);
+    if (my !== gen || !stage) { Object.values(tex).forEach((t) => t?.dispose()); return; }
+    const next = buildBox({ ...drop, textures: tex });
+    next.setOpen(0);
+    stage.setObject(next.group, next.size, next.frameSize);
+    built?.dispose(); built = next; stageHost.dataset.ready = '1';
+  };
+  const later = () => { clearTimeout(timer); timer = window.setTimeout(() => void preview().catch(console.error), 300); };
+  form.addEventListener('input', later); form.addEventListener('change', later);
+  void preview().catch(console.error);
+
+  async function submit() {
+    err.textContent = '';
+    const c = current();
+    const bad = (msg: string, el: HTMLElement) => { err.textContent = msg; (el instanceof HTMLInputElement ? el : el.querySelector('input'))?.focus(); };
+    if (!c.name) return bad('Dê um nome à caixa.', name);
+    if (!c.slug) c.slug = slugify(c.name);
+    if (!SLUG.test(c.slug)) return bad('Endereço só com letras minúsculas, números e hífen.', slugIn);
+    if (!(c.widthMm >= 10 && c.widthMm <= 2000)) return bad('Largura de 10 a 2000 mm.', wIn);
+    if (!(c.heightMm >= 10 && c.heightMm <= 2000)) return bad('Altura de 10 a 2000 mm.', hIn);
+    if (!(c.depthMm >= 5 && c.depthMm <= 2000)) return bad('Fundo de 5 a 2000 mm.', dIn);
+    save.disabled = true; save.ariaBusy = 'true';
+    try {
+      if (isNew) await api.createBox(c); else await api.updateBox(slug!, c);
+      toast(isNew ? 'Caixa criada' : 'Caixa salva', 'ok');
+      go('/admin');
+    } catch (e) {
+      save.disabled = false; save.ariaBusy = 'false';
+      if (e instanceof ApiError && e.status === 401) return fail(e);
+      err.textContent = e instanceof ApiError && e.status === 409 ? 'Já existe uma caixa com esse endereço.' : failText(e);
+    }
+  }
+
+  return () => { gen++; clearTimeout(timer); built?.dispose(); stage?.dispose(); stage = null; };
 }

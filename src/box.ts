@@ -6,6 +6,8 @@ export interface BoxOpts {
   finish: Finish; openMode: OpenMode;
   inner: string; tissue: string;
   textures: Partial<Record<Face, THREE.Texture>>;
+  /** Conteúdo no lugar do papel de seda (ex.: as cartas da caixa de deck), em cm do espaço interno. */
+  inside?: (w: number, h: number, d: number) => { object: THREE.Object3D; setOpen?(v: number): void; dispose?(): void };
 }
 export interface BuiltBox {
   group: THREE.Group;
@@ -48,12 +50,16 @@ export function buildBox(o: BoxOpts): BuiltBox {
   const bottom = panel(w - 2 * t, t, d - 2 * t, 3, 'bottom'); bottom.position.y = -(h / 2 - t / 2);
   body.add(back, left, right, bottom);
 
-  // papel de seda / conteúdo
-  const tissueMat = new THREE.MeshStandardMaterial({ color: o.tissue, roughness: 1 });
-  const cd = (d - 2 * t) * 0.62;
-  const tissue = new THREE.Mesh(new THREE.BoxGeometry(w - 2 * t - 0.06, h - 2 * t - 0.06, cd), tissueMat);
-  tissue.position.z = -(d / 2 - t) + cd / 2;
-  body.add(tissue);
+  // papel de seda ou o conteúdo (cartas) apoiado no fundo
+  const inner = o.inside?.(w - 2 * t, h - 2 * t, d - 2 * t);
+  if (inner) { inner.object.position.y = -(h / 2 - t); body.add(inner.object); }
+  else {
+    const tissueMat = new THREE.MeshStandardMaterial({ color: o.tissue, roughness: 1 });
+    const cd = (d - 2 * t) * 0.62;
+    const tissue = new THREE.Mesh(new THREE.BoxGeometry(w - 2 * t - 0.06, h - 2 * t - 0.06, cd), tissueMat);
+    tissue.position.z = -(d / 2 - t) + cd / 2;
+    body.add(tissue);
+  }
 
   const lid = new THREE.Group();
   let setOpen: (v: number) => void;
@@ -66,7 +72,7 @@ export function buildBox(o: BoxOpts): BuiltBox {
     lid.add(front);
     const top = panel(w - 2 * t, t, d - 2 * t, 2, 'top'); top.position.y = h / 2 - t / 2;
     body.add(top);
-    setOpen = (v) => { lid.rotation.y = -v * 2.15; content.position.x = v * w * 0.36; };
+    setOpen = (v) => { lid.rotation.y = -v * 2.15; content.position.x = v * w * 0.36; inner?.setOpen?.(v); };
   } else {
     // tampa = topo, dobradiça na aresta de trás
     const front = panel(w, h, t, 4, 'front'); front.position.z = d / 2 - t / 2;
@@ -75,7 +81,7 @@ export function buildBox(o: BoxOpts): BuiltBox {
     top.position.set(0, 0, (d - 2 * t) / 2);
     lid.position.set(0, h / 2 - t / 2, -(d / 2 - t));
     lid.add(top);
-    setOpen = (v) => { lid.rotation.x = -v * 1.95; };
+    setOpen = (v) => { lid.rotation.x = -v * 1.95; inner?.setOpen?.(v); };
   }
   content.add(lid);
   setOpen(0);
@@ -86,6 +92,7 @@ export function buildBox(o: BoxOpts): BuiltBox {
     group, setOpen, size: new THREE.Vector3(w, h, d),
     frameSize: o.openMode === 'book' ? new THREE.Vector3(w * 1.9, h, d) : new THREE.Vector3(w, h + d * 1.05, d),
     dispose() {
+      inner?.dispose?.();
       group.traverse((n) => {
         const m = n as THREE.Mesh;
         if (!m.isMesh) return;

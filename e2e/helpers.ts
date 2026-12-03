@@ -1,7 +1,12 @@
 import { expect, test as base, type Page, type Locator } from '@playwright/test';
+import { KEY, mockApi, type MockState } from './mockapi';
 
-/** Falha o teste se a página lançar erro de JS. Também guarda o que foi "compartilhado". */
-export const test = base.extend<{ errors: string[] }>({
+/**
+ * api: a API Java simulada (estado novo a cada teste), ligada antes de abrir qualquer página.
+ * errors: falha o teste se a página lançar erro de JS. Também guarda o que foi "compartilhado".
+ */
+export const test = base.extend<{ errors: string[]; api: MockState }>({
+  api: [async ({ page }, use) => { await use(await mockApi(page)); }, { auto: true }],
   errors: async ({ page }, use) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -18,6 +23,9 @@ export const test = base.extend<{ errors: string[] }>({
 });
 export { expect };
 export type { Page, Locator };
+
+/** Entra no painel já com a chave de admin guardada no navegador. */
+export const asAdmin = (page: Page) => page.addInitScript((k) => localStorage.setItem('minha-bancada.admin-key', k), KEY);
 
 export const isTouch = (page: Page) => page.evaluate(() => matchMedia('(pointer: coarse)').matches);
 
