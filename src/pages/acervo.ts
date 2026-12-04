@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Spring } from '../anim';
-import { api, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
+import { api, WAKE_EVENT, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
 import { buildTextures, templateCanvas } from '../art';
 import { buildBox, type BuiltBox } from '../box';
 import { buildCard, safeImage } from '../card';
@@ -38,12 +38,21 @@ const thumbOf = (u: string | null) => safeImage(u)?.replace(/\/high\.(webp|png|j
 export async function acervoPage(root: HTMLElement): Promise<Page> {
   // casca imediata (cabeçalho + esqueletos) enquanto a coleção chega
   const shellRows = h('div', { class: 'rows' });
-  const wake = h('p', { class: 'wake', role: 'status', hidden: true }, 'Acordando o servidor… a primeira visita do dia pode levar até um minuto.');
+  const wake = h('p', { class: 'wake', role: 'status', hidden: true }, 'Acordando o servidor… depois de um tempo parado, ele leva até 2 minutos para subir.');
   const shell = h('div', { class: 'acervo', 'aria-busy': 'true' },
     h('header', { class: 'top' }, h('div', { class: 'brand' }, h('h1', {}, 'Bancada')), h('i', { class: 'ico' })), shellRows, wake);
   root.append(shell);
   { const c = colsOf(shell); const n = c >= 6 ? c : c * 2; for (let i = 0; i < n; i += c) shellRows.append(h('div', { class: 'row' }, ...Array.from({ length: c }, () => h('div', { class: 'slot' })))); }
   const wakeT = setTimeout(() => { wake.hidden = false; }, 3500);
+  // a API avisa quando está tentando de novo: troca o texto para mostrar que segue esperando
+  const onWake = (e: Event) => {
+    const s = (e as CustomEvent<number>).detail / 1000;
+    wake.hidden = false;
+    wake.textContent = s < 50 ? 'Acordando o servidor… depois de um tempo parado, ele leva até 2 minutos para subir.'
+      : s < 100 ? 'Ainda acordando o servidor… continuo tentando, já deve estar quase.'
+        : 'Está demorando mais que o normal, mas continuo tentando.';
+  };
+  addEventListener(WAKE_EVENT, onWake);
   // dados novos chegando depois de abrir com a vitrine guardada: remonta se ninguém está com uma caixa aberta
   // (ou se o endereço aponta para algo que a vitrine guardada ainda não tinha); senão ficam para a próxima visita
   const onFresh = () => {
@@ -55,7 +64,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     } catch { /* a página ainda está montando */ }
     if (restart) dispatchEvent(new Event('bancada:stale'));
   };
-  const things = await loadShowcase(onFresh).finally(() => { clearTimeout(wakeT); shell.remove(); });
+  const things = await loadShowcase(onFresh).finally(() => { clearTimeout(wakeT); removeEventListener(WAKE_EVENT, onWake); shell.remove(); });
   const nBoxes = things.filter((t) => t.kind === 'box').length, nCards = things.length - nBoxes;
 
   /* ---------- DOM ---------- */

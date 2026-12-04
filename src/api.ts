@@ -50,19 +50,40 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+/** Quanto tempo esperar o servidor acordar (o plano grátis do Render leva até ~2 min para subir). */
+const WAKE_MS = Number(import.meta.env.VITE_API_WAKE_MS) || 180_000;
+/** Respostas do Render enquanto o serviço ainda está subindo: vale tentar de novo. */
+const WAKING = new Set([0, 502, 503, 504]);
+const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+
+/** Avisa a página de quanto tempo já se passou esperando o servidor acordar. */
+export const WAKE_EVENT = 'api:acordando';
+
+async function attempt(url: string, init: RequestInit, ms: number): Promise<Response | 0> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { ...init, signal: ctl.signal, credentials: 'omit' }); }
+  catch { return 0; }
+  finally { clearTimeout(timer); }
+}
+
 async function call<T>(path: string, init: RequestInit & { admin?: boolean } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body) headers['Content-Type'] = 'application/json';
   if (init.admin) headers['X-Admin-Key'] = adminKey();
-  const ctl = new AbortController();
-  // o plano grátis do servidor dorme: a primeira chamada pode levar quase um minuto para acordar
-  const timer = setTimeout(() => ctl.abort(), 75_000);
-  let r: Response;
-  try {
-    r = await fetch(`${API_URL}${path}`, { ...init, headers, signal: ctl.signal, credentials: 'omit' });
-  } catch {
-    throw new ApiError(0, 'O servidor não respondeu.');
-  } finally { clearTimeout(timer); }
+  // leituras: enquanto o servidor acorda, tenta de novo até WAKE_MS em vez de desistir no meio
+  const read = !init.method || init.method === 'GET';
+  const start = Date.now();
+  let r: Response | 0;
+  for (let n = 0; ; n++) {
+    const left = WAKE_MS - (Date.now() - start);
+    r = await attempt(`${API_URL}${path}`, { ...init, headers }, read ? Math.max(1000, Math.min(75_000, left)) : 75_000);
+    const status = r === 0 ? 0 : r.status;
+    if (!read || !WAKING.has(status) || Date.now() - start + 3000 >= WAKE_MS) break;
+    dispatchEvent(new CustomEvent(WAKE_EVENT, { detail: Date.now() - start }));
+    await pause(Math.min(5000, 1000 + n * 1000));
+  }
+  if (r === 0) throw new ApiError(0, 'O servidor não respondeu.');
   if (r.ok && init.method && init.method !== 'GET') forgetShowcase();
   if (r.status === 204) return undefined as T;
   const body = await r.json().catch(() => null);

@@ -117,6 +117,22 @@ test.describe('Acervo — funções @flow', () => {
     void errors;
   });
 
+  test('servidor subindo (502/503 e quedas): tenta de novo sozinho, sem tela de erro', async ({ page, errors }) => {
+    let n = 0;
+    await page.route('https://api.test/api/collection**', async (r) => {
+      n++;
+      if (n === 1) return r.abort();
+      if (n <= 3) return r.fulfill({ status: n === 2 ? 502 : 503, body: 'subindo' });
+      return r.fallback();
+    });
+    await page.goto('/');
+    await expect(page.getByRole('status').filter({ hasText: 'Acordando o servidor' })).toBeVisible();
+    await expect(page.getByTestId('slot')).toHaveCount(6, { timeout: 60_000 });
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(n).toBeGreaterThan(3);
+    void errors;
+  });
+
   test('servidor fora: aviso com "Tentar de novo"', async ({ page }) => {
     let down = true;
     await page.route('https://api.test/api/collection**', (r) => (down ? r.abort() : r.fallback()));

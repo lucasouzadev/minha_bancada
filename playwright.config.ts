@@ -32,7 +32,7 @@ export default defineConfig({
   outputDir: 'e2e-results',
   use: { baseURL: 'http://localhost:4317', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   webServer: {
-    command: 'VITE_API_URL=https://api.test npx vite build --outDir dist-e2e && npx vite preview --outDir dist-e2e --port 4317 --strictPort',
+    command: 'VITE_API_URL=https://api.test VITE_API_WAKE_MS=20000 npx vite build --outDir dist-e2e && npx vite preview --outDir dist-e2e --port 4317 --strictPort',
     url: 'http://localhost:4317',
     reuseExistingServer: false,
     timeout: 180_000,
