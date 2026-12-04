@@ -2,7 +2,7 @@
  * Cliente da API Java (minha-bancada-api). Leitura é aberta; gravar pede a chave de admin,
  * que a pessoa digita em /admin e fica só neste navegador (localStorage), nunca no código nem no build.
  */
-const DEFAULT_API = 'https://minha-bancada-api.onrender.com';
+const DEFAULT_API = 'https://zb3v7znjscrdbvu5s7iaisak.179.197.76.202.sslip.io';
 export const API_URL = (import.meta.env.VITE_API_URL || DEFAULT_API).replace(/\/+$/, '');
 
 export type BoxFinish = 'MATTE' | 'SATIN' | 'GLOSS';

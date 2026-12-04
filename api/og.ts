@@ -1,10 +1,10 @@
-const SECURITY: Record<string, string> = Object.fromEntries([["Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://assets.tcgdex.net; font-src 'self' data:; connect-src 'self' blob: data: https://minha-bancada-api.onrender.com https://assets.tcgdex.net; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"], ["X-Content-Type-Options", "nosniff"], ["X-Frame-Options", "DENY"], ["Referrer-Policy", "strict-origin-when-cross-origin"], ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"], ["Strict-Transport-Security", "max-age=63072000; includeSubDomains"], ["Cross-Origin-Opener-Policy", "same-origin"]]);
+const SECURITY: Record<string, string> = Object.fromEntries([["Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://assets.tcgdex.net; font-src 'self' data:; connect-src 'self' blob: data: https://zb3v7znjscrdbvu5s7iaisak.179.197.76.202.sslip.io https://assets.tcgdex.net; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"], ["X-Content-Type-Options", "nosniff"], ["X-Frame-Options", "DENY"], ["Referrer-Policy", "strict-origin-when-cross-origin"], ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"], ["Strict-Transport-Security", "max-age=63072000; includeSubDomains"], ["Cross-Origin-Opener-Policy", "same-origin"]]);
 
 // Serve o app (index.html) com as tags Open Graph da caixa ou da carta — é o que o WhatsApp lê.
 // Os dados vêm da API Java (só leitura, sem chave). API_URL troca o endereço do servidor.
 const esc = (v: unknown) => String(v ?? '').slice(0, 300).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
-const API = (process.env.API_URL || process.env.VITE_API_URL || 'https://minha-bancada-api.onrender.com').replace(/\/+$/, '');
+const API = (process.env.API_URL || process.env.VITE_API_URL || 'https://zb3v7znjscrdbvu5s7iaisak.179.197.76.202.sslip.io').replace(/\/+$/, '');
 
 async function get(path: string): Promise<any> {
   // o servidor grátis pode estar dormindo: não segura o WhatsApp esperando, cai no index.html sem tags
