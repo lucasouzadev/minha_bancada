@@ -20,5 +20,13 @@
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8"
-  }
+  },
+  "license": "MIT",
+  "author": "Lucas Souza",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lucasouzadev/minha_bancada.git"
+  },
+  "homepage": "https://caixas-3d.vercel.app",
+  "description": "Mostruário 3D de cartas Pokémon e caixas de deck, com preços diários"
 }
