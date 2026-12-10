@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { Spring } from '../anim';
-import { api, WAKE_EVENT, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
+import { adminKey, api, WAKE_EVENT, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
 import { buildTextures, templateCanvas } from '../art';
 import { buildBox, type BuiltBox } from '../box';
 import { buildCard, safeImage } from '../card';
 import { deckInside, lookOf } from '../deck';
+import { emptyState } from '../empty';
 import { GL } from '../gl';
 import { dielineRects } from '../layout';
 import { ensureArt, KIND_TAG, loadShowcase, pathOf, type Thing } from '../showcase';
@@ -175,7 +176,12 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   groupRows();
 
   count.textContent = [nBoxes && plural(nBoxes, 'caixa', 'caixas'), nCards && plural(nCards, 'carta', 'cartas')].filter(Boolean).join(' · ');
-  if (!things.length) { count.hidden = true; rowsEl.append(h('p', { class: 'empty-line' }, 'Nada na bancada ainda. Cadastre caixas e cartas no editor.')); }
+  if (!things.length) { count.hidden = true; 
+    // quem já entrou no editor vai direto criar; quem não entrou passa antes pela chave
+    const mine = !!adminKey();
+    rowsEl.replaceChildren(emptyState({ art: 'box', title: 'A bancada está vazia', text: 'As caixas e cartas publicadas aparecem aqui, em 3D.',
+      action: h('a', { class: 'primary', href: mine ? '/admin/caixa/nova' : '/admin', 'data-link': true }, mine ? 'Criar a primeira caixa' : 'Entrar no editor') }));
+  }
 
   /** Confirmação curta no próprio botão (ícone vira ✓ por 1,6 s). */
   function flashDone(btn: HTMLElement) {

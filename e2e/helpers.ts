@@ -92,5 +92,5 @@ export async function expectReadableText(page: Page, where: string) {
 
 export async function shot(page: Page, name: string) {
   await page.waitForTimeout(250);
-  await test.info().attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+  await test.info().attach(name, { body: await page.screenshot(process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${test.info().project.name}-${name}.png` } : {}), contentType: 'image/png' });
 }

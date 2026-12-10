@@ -4,6 +4,7 @@ import {
   adminKey, api, ApiError, CARD_FINISH_LABEL, CONDITION_LABEL, setAdminKey,
   type CardFinish, type CardSummary, type Condition, type DeckBox, type DeckBoxInput, type Item, type ItemInput,
 } from '../api';
+import { emptyState } from '../empty';
 import { go } from '../main';
 import { action, confirmSheet, sheet, type Sheet } from '../sheet';
 import { boxToDrop, ensureArt } from '../showcase';
@@ -49,6 +50,10 @@ function keyGate(root: HTMLElement, done: () => void) {
     ariaLabel: 'Chave de admin', autocapitalize: 'off', spellcheck: false, 'data-testid': 'admin-key',
   });
   const enter = h('button', { class: 'primary', type: 'submit' }, 'Entrar');
+  const peek = h('button', { class: 'txt', type: 'button', ariaPressed: 'false', onclick: () => {
+    const show = key.type === 'password';
+    key.type = show ? 'text' : 'password'; peek.textContent = show ? 'Ocultar' : 'Mostrar'; peek.ariaPressed = String(show);
+  } }, 'Mostrar');
   const gate = h('div', { class: 'gate' });
   const form = h('form', { class: 'login', noValidate: true, onsubmit: async (e: Event) => {
     e.preventDefault();
@@ -67,8 +72,8 @@ function keyGate(root: HTMLElement, done: () => void) {
     gate.remove(); done();
   } },
     h('p', { class: 'eyebrow' }, 'Bancada'), h('h2', {}, 'Editor'),
-    h('p', {}, 'Digite a chave de admin do servidor. Ela fica guardada só neste navegador.'),
-    key, msg, enter, h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar à bancada'));
+    h('p', {}, 'A chave é o valor de ADMIN_KEY no servidor. Ela fica guardada só neste navegador.'),
+    h('div', { class: 'key-in' }, key, peek), msg, enter, h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar à bancada'));
   gate.append(form);
   root.append(gate);
   setTimeout(() => key.focus(), 0);
@@ -183,10 +188,10 @@ async function hub(root: HTMLElement): Promise<Cleanup> {
     list.replaceChildren();
     if (tab === 'caixas') {
       list.append(...boxes.map(boxRow));
-      if (!boxes.length) list.append(h('p', { class: 'hub-empty' }, 'Crie a primeira caixa de deck: nome, medidas e cores. As cartas guardadas nela aparecem dentro da caixa na bancada.'));
+      if (!boxes.length) list.append(emptyState({ art: 'box', title: 'Nenhuma caixa ainda', text: 'Dê nome, medidas e cores; ela vira uma caixa 3D.' }));
     } else {
       list.append(...items.map(cardRow));
-      if (!items.length) list.append(h('p', { class: 'hub-empty' }, 'Adicione a primeira carta: busque pelo nome no catálogo e diga quantas cópias você tem.'));
+      if (!items.length) list.append(emptyState({ art: 'cards', title: 'Nenhuma carta ainda', text: 'Busque pelo nome, em inglês, e diga quantas você tem.' }));
     }
   }
   render();
