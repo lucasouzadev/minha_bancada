@@ -1,4 +1,11 @@
 {
+  "redirects": [
+    {
+      "source": "/demo-colecao.html",
+      "destination": "/colecao",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/c/:slug",
