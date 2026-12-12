@@ -29,6 +29,7 @@ function picture(it: Thing): HTMLElement {
 }
 
 function totals(value: Value): HTMLElement {
+  if (!value.totals.length) return h('p', { class: 'muted' }, 'Ainda sem valores disponíveis para esta caixa.');
   return h('div', {}, h('dl', { class: 'flat-specs' }, ...value.totals.map((t) => text(SOURCE_LABEL[t.source],
     t.pricedCopies ? `${money(t.amount, t.currency)} · ${t.pricedOn ? `preço de ${dateLabel(t.pricedOn)}` : 'data indisponível'}` : 'Sem preço disponível'))),
   value.totals.some((t) => t.unpricedCopies) ? h('p', { class: 'muted' }, 'Algumas cópias ainda não têm preço.') : null,
@@ -36,9 +37,8 @@ function totals(value: Value): HTMLElement {
 }
 
 function history(points: PricePoint[], item: Item): HTMLElement {
-  const own = points.filter((p) => p.finish === item.finish);
-  const list = own.length ? own : points;
-  if (!list.length) return h('p', { class: 'muted' }, 'Ainda sem preço para esta carta.');
+  const list = points.filter((p) => p.finish === item.finish);
+  if (!list.length) return h('p', { class: 'muted' }, 'Ainda sem preço para este acabamento.');
   return h('table', { class: 'flat-history' },
     h('caption', {}, demoMode ? 'Histórico ilustrativo de preços' : 'Histórico de preços'),
     h('thead', {}, h('tr', {}, ...['Data', 'Mercado', 'Por cópia'].map((title) => h('th', { scope: 'col' }, title)))),
@@ -62,7 +62,9 @@ export async function flatPage(root: HTMLElement): Promise<Page> {
   function renderList() {
     const shown = selected ? things.filter((t) => t.tags.includes(selected)) : things;
     list.replaceChildren(...shown.map((it) => h('a', { class: 'flat-tile', href: pathOf(it), 'data-link': true, 'data-testid': 'flat-item' },
-      picture(it), h('h2', {}, it.name), h('p', { class: 'muted' }, it.kind === 'box' ? `${it.count} cartas · caixa` : `${it.item.quantity} cópia(s) · carta`))));
+      picture(it), h('h2', {}, it.name), h('p', { class: 'muted' }, it.kind === 'box'
+        ? `${it.count} ${it.count === 1 ? 'carta' : 'cartas'} · caixa`
+        : `${it.item.quantity} ${it.item.quantity === 1 ? 'cópia' : 'cópias'} · carta`))));
     if (!shown.length) list.append(emptyState({ art: 'box', title: 'A bancada está vazia', text: 'As caixas e cartas publicadas aparecem aqui.' }));
   }
   const host = h('div', { class: 'flat-page', 'data-testid': 'flat-page' },
@@ -83,8 +85,8 @@ export async function flatPage(root: HTMLElement): Promise<Page> {
     list.hidden = !!match;
     if (!match) return;
     details.replaceChildren(h('p', { role: 'status' }, 'Carregando detalhes…'));
-    const key = decodeURIComponent(match[2]);
     try {
+      const key = decodeURIComponent(match[2]);
       let it = things.find((t) => t.key === key && t.kind === (match[1] === 'c' ? 'box' : 'card'));
       if (!it && match[1] === 'carta') {
         const item = await api.item(key);

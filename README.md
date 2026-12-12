@@ -24,6 +24,14 @@ Para explorar o código: [arquitetura e decisões](docs/ENGINEERING.md) · [como
 - `/` bancada (caixas e cartas) · `/c/:slug` caixa aberta · `/carta/:id` carta · `/admin` painel
 - Vite + TypeScript + three.js (sem framework). Os dados vêm da API Java [minha-bancada-api](https://github.com/lucasouzadev/minha-bancada-api) (Spring Boot, PostgreSQL, preços diários do TCGdex).
 
+### Demonstração do MVP
+
+| Desktop com WebGL | Celular com a alternativa 2D |
+| :---: | :---: |
+| <img src="docs/screenshots/demo-desktop.webp" width="560" alt="Duas caixas e uma carta fictícia na bancada 3D"> | <img src="docs/screenshots/demo-mobile.webp" width="205" alt="A mesma coleção de exemplo em uma grade 2D com filtros"> |
+
+As duas capturas usam a mesma coleção fictícia. Os preços da demo são ilustrativos.
+
 ## Destaques técnicos
 
 - **Caixas geradas por código:** a arte e o modelo 3D saem das medidas em mm, das cores e do acabamento (fosco, acetinado, brilho), com abertura de topo ou de livro.
