@@ -29,7 +29,7 @@ async function route() {
     root.replaceChildren(h('main', { class: 'fail', role: 'alert' },
       icon('alert', 28),
       h('h1', {}, 'Não foi possível carregar'),
-      h('pre', { class: 'dbg' }, String((e as Error)?.stack ?? e)), h('p', {}, navigator.onLine ? 'O servidor não respondeu. Tente de novo em instantes.' : 'Você está sem internet. Conecte-se e tente de novo.'),
+      h('p', {}, navigator.onLine ? 'O servidor não respondeu. Tente de novo em instantes.' : 'Você está sem internet. Conecte-se e tente de novo.'),
       h('button', { class: 'primary', type: 'button', onclick: () => { if (chunk) location.reload(); else { kind = ''; void route(); } } }, 'Tentar de novo')));
     page = undefined; kind = '';
     return;
