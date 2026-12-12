@@ -72,7 +72,7 @@ function keyGate(root: HTMLElement, done: () => void) {
     gate.remove(); done();
   } },
     h('p', { class: 'eyebrow' }, 'Bancada'), h('h2', {}, 'Editor'),
-    h('p', {}, 'A chave é o valor de ADMIN_KEY no servidor. Ela fica guardada só neste navegador.'),
+    h('p', {}, 'A chave é o valor de ADMIN_KEY no servidor. Ela fica guardada somente nesta sessão do navegador.'),
     h('div', { class: 'key-in' }, key, peek), msg, enter, h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar à bancada'));
   gate.append(form);
   root.append(gate);
@@ -127,6 +127,10 @@ async function hub(root: HTMLElement): Promise<Cleanup> {
   try { await load(); }
   catch (e) {
     if (!sk.isConnected) return () => {};
+    if (e instanceof ApiError && e.status === 401) {
+      setAdminKey(''); sk.remove(); keyGate(root, () => { void hub(root); });
+      return () => {};
+    }
     sk.replaceWith(h('main', { class: 'fail', role: 'alert' }, icon('alert', 28), h('h1', {}, 'Não foi possível carregar'), h('p', {}, failText(e)),
       h('button', { class: 'primary', type: 'button', onclick: () => location.reload() }, 'Tentar de novo')));
     return () => {};
