@@ -1,0 +1,15 @@
+name: Sugerir melhoria
+description: Conte o que está tentando fazer com sua coleção.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Qual tarefa está difícil hoje?
+      description: Descreva seu uso e como contorna a dificuldade.
+    validations: {required: true}
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Que resultado ajudaria?
+      description: Se possível, cite um exemplo de entrada e resultado esperado.
+    validations: {required: true}

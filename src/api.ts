@@ -1,6 +1,7 @@
+import { demoMode } from './demo-mode';
 /**
  * Cliente da API Java (minha-bancada-api). Leitura é aberta; gravar pede a chave de admin,
- * que a pessoa digita em /admin e fica só neste navegador (localStorage), nunca no código nem no build.
+ * que a pessoa digita em /admin e fica apenas nesta sessão (sessionStorage), nunca no código nem no build.
  */
 const DEFAULT_API = 'https://zb3v7znjscrdbvu5s7iaisak.179.197.76.202.sslip.io';
 export const API_URL = (import.meta.env.VITE_API_URL || DEFAULT_API).replace(/\/+$/, '');
@@ -37,11 +38,13 @@ export const SOURCE_LABEL: Record<PriceSource, string> = { CARDMARKET: 'Cardmark
 
 /* ---------- chave de admin (só neste navegador) ---------- */
 const KEY = 'minha-bancada.admin-key';
-export const adminKey = () => { try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; } };
-export const setAdminKey = (k: string) => { try { if (k) localStorage.setItem(KEY, k); else localStorage.removeItem(KEY); } catch { /* modo privado */ } };
+// Uma chave antiga persistida nunca é migrada: pedir novamente reduz a exposição.
+try { localStorage.removeItem(KEY); localStorage.removeItem('minha-bancada.vitrine.v1'); } catch { /* armazenamento bloqueado */ }
+export const adminKey = () => { try { return sessionStorage.getItem(KEY) ?? ''; } catch { return ''; } };
+export const setAdminKey = (k: string) => { try { if (k) sessionStorage.setItem(KEY, k); else sessionStorage.removeItem(KEY); } catch { /* modo privado */ } };
 
 /* ---------- vitrine guardada (abre a bancada na hora enquanto o servidor acorda) ---------- */
-export const SHOWCASE_CACHE = 'minha-bancada.vitrine.v1';
+export const SHOWCASE_CACHE = 'minha-bancada.vitrine.v2';
 /** Conta as gravações desta aba: vitrine montada antes de uma gravação não vale mais. */
 export let writeSeq = 0;
 function forgetShowcase() { writeSeq++; try { localStorage.removeItem(SHOWCASE_CACHE); } catch { /* modo privado */ } }
@@ -68,11 +71,18 @@ async function attempt(url: string, init: RequestInit, ms: number): Promise<Resp
 }
 
 async function call<T>(path: string, init: RequestInit & { admin?: boolean } = {}): Promise<T> {
+  const read = !init.method || init.method === 'GET';
+  if (demoMode) {
+    if (!read) throw new ApiError(403, 'A demonstração é somente leitura.');
+    const { demoRead } = await import('./demo');
+    return demoRead(path) as T;
+  }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body) headers['Content-Type'] = 'application/json';
-  if (init.admin) headers['X-Admin-Key'] = adminKey();
+  // Só o painel identifica leituras. A vitrine/cache nunca recebem respostas privadas.
+  const key = adminKey();
+  if (init.admin || (read && /^\/admin(?:\/|$)/.test(location.pathname) && key)) headers['X-Admin-Key'] = key;
   // leituras: enquanto o servidor acorda, tenta de novo até WAKE_MS em vez de desistir no meio
-  const read = !init.method || init.method === 'GET';
   const start = Date.now();
   let r: Response | 0;
   for (let n = 0; ; n++) {

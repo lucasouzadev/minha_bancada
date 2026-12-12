@@ -25,7 +25,7 @@ export { expect };
 export type { Page, Locator };
 
 /** Entra no painel já com a chave de admin guardada no navegador. */
-export const asAdmin = (page: Page) => page.addInitScript((k) => localStorage.setItem('minha-bancada.admin-key', k), KEY);
+export const asAdmin = (page: Page) => page.addInitScript((k) => sessionStorage.setItem('minha-bancada.admin-key', k), KEY);
 
 export const isTouch = (page: Page) => page.evaluate(() => matchMedia('(pointer: coarse)').matches);
 

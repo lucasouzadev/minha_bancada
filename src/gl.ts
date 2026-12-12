@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+export class GraphicsUnavailableError extends Error {
+  constructor() { super('A visualização 3D não está disponível neste navegador.'); }
+}
+
 /** Camada WebGL em tela cheia onde 1 px de tela = 1/ppc cm no plano z=0. */
 export class GL {
   renderer: THREE.WebGLRenderer;
@@ -9,9 +13,16 @@ export class GL {
   D = 90; W = 1; H = 1; ppc = 1;
   onResize?: () => void;
   private ro: ResizeObserver;
+  private disposed = false;
+  private lost = (event: Event) => {
+    event.preventDefault();
+    if (!this.disposed) dispatchEvent(new Event('bancada:graphics-unavailable'));
+  };
 
   constructor(public canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    try { this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); }
+    catch { throw new GraphicsUnavailableError(); }
+    canvas.addEventListener('webglcontextlost', this.lost);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     const pm = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -35,5 +46,9 @@ export class GL {
   }
   toWorld(px: number, py: number) { return { x: (px - this.W / 2) / this.ppc, y: -(py - this.H / 2) / this.ppc }; }
   render() { this.renderer.render(this.scene, this.camera); }
-  dispose() { this.ro.disconnect(); this.renderer.dispose(); this.renderer.forceContextLoss(); }
+  dispose() {
+    this.disposed = true;
+    this.canvas.removeEventListener('webglcontextlost', this.lost);
+    this.ro.disconnect(); this.scene.environment?.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss();
+  }
 }

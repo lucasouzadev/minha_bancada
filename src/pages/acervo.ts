@@ -6,6 +6,7 @@ import { buildBox, type BuiltBox } from '../box';
 import { buildCard, safeImage } from '../card';
 import { deckInside, lookOf } from '../deck';
 import { emptyState } from '../empty';
+import { demoMode, demoPath } from '../demo-mode';
 import { GL } from '../gl';
 import { dielineRects } from '../layout';
 import { ensureArt, KIND_TAG, loadShowcase, pathOf, type Thing } from '../showcase';
@@ -143,7 +144,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const header = h('header', { class: 'top' },
     h('div', { class: 'brand' }, h('h1', {}, 'Bancada'), count),
     h('nav', { class: 'row-r', ariaLabel: 'Ações' },
-      h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit'))));
+      h('a', { class: 'chip', href: demoMode ? '/' : '/?demo=1' }, demoMode ? 'Sair da demonstração' : 'Demonstração'),
+      !demoMode ? h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit')) : null));
 
   const artImg = h('img', { class: 'art-img', alt: '', draggable: false });
   const guidesSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -173,6 +175,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       veil, heroCanvas, artView, sheet, boxBar, peekTab);
   if (calm) acervoEl.classList.add('calm');
   root.append(acervoEl);
+  if (demoMode) acervoEl.append(h('p', { class: 'demo-notice', 'data-testid': 'demo-notice' }, 'Demonstração · peças e preços fictícios, somente leitura.'));
   groupRows();
 
   count.textContent = [nBoxes && plural(nBoxes, 'caixa', 'caixas'), nCards && plural(nCards, 'carta', 'cartas')].filter(Boolean).join(' · ');
@@ -189,8 +192,18 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   }
 
   /* ---------- camadas WebGL ---------- */
-  const A = new GL(shelfCanvas);
-  const B = new GL(heroCanvas);
+  let A: GL | undefined;
+  let B: GL;
+  try {
+    A = new GL(shelfCanvas);
+    B = new GL(heroCanvas);
+  } catch (error) {
+    A?.dispose();
+    acervoEl.remove();
+    throw error;
+  }
+  const shelf = A;
+
   let dirtyA = true;
   let k = 1; // escala cm -> mundo, igual para todas as caixas (tamanhos relativos reais)
 
@@ -212,7 +225,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
 
   function shelfPx(s: Slot) {
     const r = s.el.getBoundingClientRect();
-    const hpx = s.box!.size.y * k * A.ppc;
+    const hpx = s.box!.size.y * k * shelf.ppc;
     return { x: r.left + r.width / 2, y: r.bottom - hpx / 2 - 5 };
   }
   function placeAll() {
@@ -220,15 +233,15 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     const first = shown()[0]?.el.getBoundingClientRect();
     if (first) {
       const mw = Math.max(...things.map((d) => d.w * 0.1)), mh = Math.max(...things.map((d) => d.h * 0.1));
-      k = Math.min((first.width * 0.8) / (mw * A.ppc), (first.height * 0.86) / (mh * A.ppc));
+      k = Math.min((first.width * 0.8) / (mw * shelf.ppc), (first.height * 0.86) / (mh * shelf.ppc));
     }
     for (const s of slots) {
       if (!vis.has(s)) continue;
       if (!s.box) {
         // silhueta do esqueleto com o tamanho aproximado da caixa (vista a -0,4 rad)
-        const d = s.it, pw = (d.w * Math.cos(0.4) + d.d * Math.sin(0.4)) * 0.1 * k * A.ppc;
+        const d = s.it, pw = (d.w * Math.cos(0.4) + d.d * Math.sin(0.4)) * 0.1 * k * shelf.ppc;
         s.el.style.setProperty('--sk-w', `${Math.round(pw)}px`);
-        s.el.style.setProperty('--sk-h', `${Math.round(d.h * 0.1 * k * A.ppc)}px`);
+        s.el.style.setProperty('--sk-h', `${Math.round(d.h * 0.1 * k * shelf.ppc)}px`);
         continue;
       }
       pose(s);
@@ -237,16 +250,16 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   }
   /** Pose na prateleira: posição do slot + leve "levantar" no hover/foco. */
   function pose(s: Slot) {
-    const p = shelfPx(s), l = s.lift.x, w = A.toWorld(p.x, p.y - l * 6);
+    const p = shelfPx(s), l = s.lift.x, w = shelf.toWorld(p.x, p.y - l * 6);
     s.box!.group.position.set(w.x, w.y, 0); s.box!.group.scale.setScalar(k * introScale(s));
     s.box!.group.rotation.set(SHELF_POSE.rx, SHELF_POSE.ry + l * 0.22, 0);
   }
   const introScale = (s: Slot) => (s.intro === undefined ? 1 : 0.94 + 0.06 * easeOut(s.intro));
-  A.onResize = () => { groupRows(); placeAll(); };
+  shelf.onResize = () => { groupRows(); placeAll(); };
   const onScroll = () => placeAll();
   addEventListener('scroll', onScroll, { passive: true });
 
-  const aniso = A.renderer.capabilities.getMaxAnisotropy();
+  const aniso = shelf.renderer.capabilities.getMaxAnisotropy();
   const loading = slots.map(async (s) => {
     if (s.it.kind === 'box') {
       s.tex = await buildTextures(await ensureArt(s.it.drop), aniso, 768);
@@ -257,7 +270,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       s.box = c;
     }
     if (!calm) { s.intro = 0; fade(s, 0); }
-    A.scene.add(s.box.group); placeAll();
+    shelf.scene.add(s.box.group); placeAll();
     s.el.classList.add('ready'); s.el.dataset.state = 'ready'; s.el.removeAttribute('aria-busy');
   });
 
@@ -627,7 +640,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   function openSlot(s: Slot) {
     if (current || !s.box || (s.it.kind === 'box' && !s.tex)) return;
     const r0 = s.el.getBoundingClientRect();
-    if (r0.top < 40 || r0.bottom > innerHeight - 40) { scrollBy({ top: r0.top - innerHeight / 2 + r0.height / 2, behavior: 'instant' as ScrollBehavior }); placeAll(); A.render(); }
+    if (r0.top < 40 || r0.bottom > innerHeight - 40) { scrollBy({ top: r0.top - innerHeight / 2 + r0.height / 2, behavior: 'instant' as ScrollBehavior }); placeAll(); shelf.render(); }
     current = s; closing = false; s.lift.snap(0);
     resetView();
     document.body.classList.add('locked');
@@ -637,7 +650,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     B.scene.add(hero.group);
     const p0 = shelfPx(s);
     hx.snap(p0.x); hy.snap(p0.y); hs.snap(k); rx.snap(SHELF_POSE.rx); ry.snap(SHELF_POSE.ry); lid.snap(0);
-    s.box.group.visible = false; A.render();
+    s.box.group.visible = false; shelf.render();
     sc = 0; fitHero();
     rx.t = 0.1; ry.t = calm ? 0 : -TAU;
     idleAt = performance.now() + 1900;
@@ -698,7 +711,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const uiClose = () => {
     if (!current || closing) return;
     if (history.state?.open) history.back();
-    else { history.replaceState({}, '', '/'); beginClose(); }
+    else { history.replaceState({}, '', demoPath('/'));  beginClose(); }
   };
   closeBtn.onclick = uiClose; veil.onclick = uiClose;
   const onKey = (e: KeyboardEvent) => {
@@ -857,7 +870,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       if (!s.lift.done) { s.lift.step(dt); if (s.lift.done) s.lift.snap(s.lift.t); moved = true; }
       if (moved && s !== current) { pose(s); dirtyA = true; }
     }
-    if (dirtyA) { A.render(); dirtyA = false; }
+    if (dirtyA) { shelf.render(); dirtyA = false; }
   };
   raf = requestAnimationFrame(frame);
 
@@ -874,7 +887,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     sync,
     cleanup() {
       cancelAnimationFrame(raf); cancelAnimationFrame(refitRaf); sheetRO.disconnect(); removeEventListener('scroll', onScroll); removeEventListener('keydown', onKey);
-      document.body.classList.remove('locked'); A.dispose(); B.dispose();
+      document.body.classList.remove('locked'); shelf.dispose(); B.dispose();
     },
   };
 }

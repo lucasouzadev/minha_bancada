@@ -6,7 +6,7 @@ const row = (page: Page, text: string) => hub(page).locator('.hub-row', { hasTex
 const dialog = (page: Page) => page.locator('dialog[open]');
 /** No celular o rodapé some enquanto um campo está em foco (teclado aberto): sai do campo, como o "✓" do teclado. */
 const done = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-const stored = (page: Page) => page.evaluate(() => localStorage.getItem('minha-bancada.admin-key'));
+const stored = (page: Page) => page.evaluate(() => sessionStorage.getItem('minha-bancada.admin-key'));
 
 test.describe('Painel: chave de admin @flow', () => {
   test('pede a chave, recusa a errada, guarda a certa só no navegador e "Sair" esquece', async ({ page, errors }) => {
@@ -34,7 +34,7 @@ test.describe('Painel: chave de admin @flow', () => {
   });
 
   test('chave trocada no servidor: a gravação recusada volta para a tela da chave', async ({ page, errors }) => {
-    await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('minha-bancada.admin-key', 'antiga'); } });
+    await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); sessionStorage.setItem('minha-bancada.admin-key', 'antiga'); } });
     await page.goto('/admin');
     // sem conferir a chave ao abrir, o painel aparece; a primeira gravação é recusada
     const gate = page.getByTestId('admin-key');

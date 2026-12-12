@@ -88,8 +88,14 @@ async function handle(route: Route, s: MockState) {
   const send = (status: number, body?: unknown) => route.fulfill({ status, headers: { ...cors, 'content-type': 'application/json' }, body: body === undefined ? '' : JSON.stringify(body) });
   const problem = (status: number, detail: string, campos?: Record<string, string>) => send(status, { title: 'Erro', status, detail, ...(campos ? { campos } : {}) });
   if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+  const sentKey = req.headers()['x-admin-key'];
+  const admin = sentKey === KEY;
+  if (sentKey && !admin) return problem(401, 'Chave de admin ausente ou inválida.');
+  const visible = (i: Item) => !i.deckBoxId || s.boxes.some((b) => b.id === i.deckBoxId && b.published);
+  const publicItem = (i: Item) => admin ? i : { ...i, notes: null };
+  const readableItems = () => admin ? s.items : s.items.filter(visible);
   if (m !== 'GET') {
-    if (req.headers()['x-admin-key'] !== KEY) return problem(401, 'Chave de admin ausente ou inválida.');
+    if (!admin) return problem(401, 'Chave de admin ausente ou inválida.');
     s.writes.push(`${m} ${url.pathname}`);
   }
   const body = () => req.postDataJSON() as any;
@@ -102,7 +108,7 @@ async function handle(route: Route, s: MockState) {
   if (p[1] === 'deck-boxes') {
     const slug = p[2];
     if (!slug) {
-      if (m === 'GET') return send(200, s.boxes.filter((b) => url.searchParams.get('published') !== 'true' || b.published));
+      if (m === 'GET') return send(200, s.boxes.filter((b) => (!admin || url.searchParams.get('published') === 'true') ? b.published : true));
       if (m === 'POST') {
         const b = body();
         if (!/^[a-z0-9-]+$/.test(b.slug ?? '')) return problem(400, 'Dados inválidos.', { slug: 'use letras minúsculas, números e hífen' });
@@ -112,7 +118,7 @@ async function handle(route: Route, s: MockState) {
       }
     }
     const b = boxBy(slug);
-    if (!b) return problem(404, 'Caixa não encontrada.');
+    if (!b || (m === 'GET' && !admin && !b.published)) return problem(404, 'Caixa não encontrada.');
     if (!p[3]) {
       if (m === 'GET') return send(200, b);
       if (m === 'PUT') {
@@ -123,7 +129,7 @@ async function handle(route: Route, s: MockState) {
       if (m === 'DELETE') { s.items.forEach((i) => { if (i.deckBoxId === b.id) i.deckBoxId = null; }); s.boxes.splice(s.boxes.indexOf(b), 1); return send(204); }
     }
     if (p[3] === 'cards') {
-      if (!p[4] && m === 'GET') return send(200, s.items.filter((i) => i.deckBoxId === b.id));
+      if (!p[4] && m === 'GET') return send(200, s.items.filter((i) => i.deckBoxId === b.id).map(publicItem));
       const i = itemBy(p[4]);
       if (!i) return problem(404, 'Carta não encontrada.');
       if (m === 'PUT') { i.deckBoxId = b.id; return send(200, i); }
@@ -133,11 +139,11 @@ async function handle(route: Route, s: MockState) {
   }
 
   if (p[1] === 'collection') {
-    if (p[2] === 'value') return send(200, value(s, s.items));
+    if (p[2] === 'value') return send(200, value(s, readableItems()));
     if (!p[2]) {
       if (m === 'GET') {
         const loose = url.searchParams.get('loose') === 'true', inBox = url.searchParams.get('deckBoxId');
-        return send(200, s.items.filter((i) => (loose ? !i.deckBoxId : inBox ? i.deckBoxId === inBox : true)));
+        return send(200, readableItems().filter((i) => (loose ? !i.deckBoxId : inBox ? i.deckBoxId === inBox : true)).map(publicItem));
       }
       if (m === 'POST') {
         const b = body(), c = CATALOG.find((x) => x.id === b.cardId);
@@ -147,8 +153,8 @@ async function handle(route: Route, s: MockState) {
       }
     }
     const i = itemBy(p[2]);
-    if (!i) return problem(404, 'Carta não encontrada.');
-    if (m === 'GET') return send(200, i);
+    if (!i || (m === 'GET' && !admin && !visible(i))) return problem(404, 'Carta não encontrada.');
+    if (m === 'GET') return send(200, publicItem(i));
     if (m === 'PUT') { const { cardId: _c, ...rest } = body(); void _c; Object.assign(i, rest, { updatedAt: stamp }); return send(200, i); }
     if (m === 'DELETE') { s.items.splice(s.items.indexOf(i), 1); return send(204); }
   }

@@ -1,3 +1,4 @@
+import { demoMode, demoPath } from './demo-mode';
 import { api, SHOWCASE_CACHE, writeSeq, type DeckBox, type Item } from './api';
 import { CARD_H, CARD_W } from './card';
 import { deckDieline, seedOf } from './deckart';
@@ -8,7 +9,7 @@ export interface CardThing { kind: 'card'; key: string; name: string; tags: stri
 export type Thing = BoxThing | CardThing;
 
 export const KIND_TAG = { box: 'caixas', card: 'cartas' } as const;
-export const pathOf = (t: Thing) => (t.kind === 'box' ? `/c/${encodeURIComponent(t.key)}` : `/carta/${encodeURIComponent(t.key)}`);
+export const pathOf = (t: Thing) => demoPath(t.kind === 'box' ? `/c/${encodeURIComponent(t.key)}` : `/carta/${encodeURIComponent(t.key)}`);
 
 /** Caixa de deck da API no formato que o motor 3D (box.ts/art.ts) já entende. */
 export function boxToDrop(b: DeckBox): Drop {
@@ -50,7 +51,21 @@ function toThings([boxes, loose, all]: Raw): Thing[] {
   return things;
 }
 
-const fetchRaw = () => Promise.all([api.boxes(true), api.items({ loose: true }), api.items()]);
+/** Keep only the public projection, even when a preview points to an older API. */
+function publicProjection([boxes, loose, all]: Raw): Raw {
+  const published = boxes.filter((box) => box.published);
+  const visibleIds = new Set(published.map((box) => box.id));
+  return [
+    published,
+    loose.filter((item) => !item.deckBoxId).map((item) => ({ ...item, notes: null })),
+    all.filter((item) => !item.deckBoxId || visibleIds.has(item.deckBoxId))
+      .map((item) => ({ ...item, notes: null })),
+  ];
+}
+
+async function fetchRaw(): Promise<Raw> {
+  return publicProjection(await Promise.all([api.boxes(true), api.items({ loose: true }), api.items()]));
+}
 
 /**
  * Mostruário: caixas publicadas e cartas soltas (fora de qualquer caixa).
@@ -59,10 +74,11 @@ const fetchRaw = () => Promise.all([api.boxes(true), api.items({ loose: true }),
  * Sem vitrine guardada (primeira visita), espera a API.
  */
 export async function loadShowcase(onFresh?: () => void): Promise<Thing[]> {
+  if (demoMode) return toThings(await fetchRaw());
   if (primed) { const p = primed; primed = null; if (p.seq === writeSeq) return p.things; }
   const cached = readCache();
   let fromCache: Thing[] | null = null;
-  if (cached) { try { fromCache = toThings(JSON.parse(cached) as Raw); } catch { fromCache = null; } }
+  if (cached) { try { fromCache = toThings(publicProjection(JSON.parse(cached) as Raw)); } catch { fromCache = null; } }
   if (!fromCache) {
     const raw = await fetchRaw();
     writeCache(JSON.stringify(raw));

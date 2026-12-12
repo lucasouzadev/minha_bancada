@@ -63,7 +63,7 @@ test.describe('Acervo — funções @flow', () => {
     await expect(page).toHaveURL(new RegExp(`/carta/${charizard.id}$`));
     const sh = sheet(page);
     await expect(sh.getByRole('heading')).toHaveText('Charizard ex');
-    await expect(sh).toContainText('Da primeira caixa de booster.');
+    await expect(sh).not.toContainText('Da primeira caixa de booster.'); // notas ficam apenas no editor autenticado
     const ficha = sh.getByLabel('Ficha técnica');
     await expect(ficha).toContainText('Near mint');
     await expect(ficha).toContainText('Holo');
