@@ -13,10 +13,10 @@ let flatGraphics = false;
 
 export function go(path: string) { history.pushState({}, '', demoPath(path)); route(); }
 
-/** /admin = painel (caixas e cartas) · /admin/caixa/nova · /admin/caixa/:slug · resto = bancada pública. */
+/** /admin = painel (caixas e cartas) · /admin/caixa/nova · /admin/caixa/:slug · /colecao = demo de coleção · resto = bancada pública. */
 async function route() {
   const [, top, ...sub] = location.pathname.split('/').filter((p, i) => i === 0 || p);
-  const k = top === 'admin' ? `admin:${sub.join('/')}` : flatGraphics ? 'flat' : 'acervo';
+  const k = top === 'admin' ? `admin:${sub.join('/')}` : top === 'colecao' ? 'colecao' : flatGraphics ? 'flat' : 'acervo';
   if (page && kind === k && page.sync) { page.sync(); return; }
   page?.cleanup(); page = undefined; root.replaceChildren(); kind = k;
   const my = ++seq;
@@ -27,6 +27,7 @@ async function route() {
     root.append(h('main', { class: 'fail' }, h('h1', {}, 'Demonstração somente leitura'), h('p', {}, 'Explore as caixas e cartas sem alterar a coleção real.'), h('a', { class: 'primary', href: '/?demo=1' }, 'Voltar à demonstração')));
     next = { cleanup() {} };
   } else if (top === 'admin') { const { adminPage } = await import('./pages/admin'); next = { cleanup: await adminPage(root, sub) }; }
+  else if (top === 'colecao') { const { colecaoPage } = await import('./pages/colecao'); next = await colecaoPage(root); }
   else if (flatGraphics) next = await flatPage(root);
   else {
     try { next = await acervoPage(root); }

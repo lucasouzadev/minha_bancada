@@ -637,6 +637,59 @@ dialog.sheet-dlg[open]::backdrop{animation:fadein .25s var(--ease-out)}
 .sheet-form .primary{min-height:48px}
 .hub-top .txt{color:var(--fg);padding:0 8px;white-space:nowrap;background:none;border:0;min-width:44px;justify-content:center}
 
+/* ===== coleção (demo para lojas, /colecao) =====
+   Usa a mesma prateleira da bancada (.acervo/.rows/.row/.slot) e as mesmas peças de interface (.seg, .pill, .ico).
+   O que é só dela: legenda sob a tábua, barra de filtro + caixa misteriosa e o visualizador. */
+.colecao{--row-gap:74px}
+@media (min-width:600px){.colecao{--row-gap:80px}}
+.cv-intro{position:relative;z-index:2;max-width:62ch;padding:6px max(var(--pad),env(safe-area-inset-right)) 0 max(calc(var(--pad) + 4px),env(safe-area-inset-left));color:var(--mut);font-size:13.5px;line-height:1.45}
+.cv-bar{position:relative;z-index:2;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  padding:16px max(var(--pad),env(safe-area-inset-right)) 0 max(var(--pad),env(safe-area-inset-left))}
+.cv-bar .seg{flex:1 1 220px;max-width:330px}
+.cv-mystery{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:1 1 auto;max-width:330px}
+@media (min-width:600px){.cv-mystery{flex:none}}
+.cv-mystery:disabled{background:transparent;color:var(--mut);box-shadow:inset 0 0 0 1px var(--line-2)}
+.cv-tag{position:absolute;left:-6px;right:-6px;top:calc(100% + 14px);display:grid;justify-items:center;gap:4px;text-align:center;pointer-events:none}
+.cv-tag b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.1 var(--display);letter-spacing:.06em;text-transform:uppercase;color:var(--fg)}
+.cv-tag small{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:1;color:var(--mut)}
+.cv-dot{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px rgba(0,0,0,.35)}
+.slot.falta .cv-tag b{color:var(--mut-2)}
+.slot.falta .cv-tag small::after{content:"· falta";color:var(--mut-2)}
+.cv-none{grid-column:1/-1;text-align:center;color:var(--mut);padding:40px 0}
+.cv-foot{position:relative;z-index:2;display:flex;justify-content:center;margin-top:-70px;padding:0 0 calc(28px + env(safe-area-inset-bottom))}
+.cv-reset{font-size:13px;color:var(--mut)}
+
+/* visualizador: palco 3D no espaço que o painel deixa livre (--ph = altura do painel, medida no JS) */
+.cv-view{position:fixed;inset:0;z-index:6;background:rgba(10,10,12,.8);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  opacity:0;transition:opacity .28s var(--ease-out)}
+.cv-view.in{opacity:1}
+.cv-stage{position:absolute;inset:env(safe-area-inset-top) 0 calc(var(--ph,230px) - 8px) 0;touch-action:none;cursor:grab}
+.cv-stage canvas{display:block;width:100%;height:100%}
+.cv-close{position:absolute;z-index:2;top:calc(env(safe-area-inset-top) + 12px);right:max(12px,env(safe-area-inset-right));background:rgba(255,255,255,.06)}
+.cv-panel{position:absolute;z-index:2;left:0;right:0;bottom:0;margin:0 auto;width:min(560px,100%);display:grid;gap:10px;
+  padding:20px max(20px,env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));
+  background:rgba(19,19,23,.92);backdrop-filter:blur(30px) saturate(1.35);-webkit-backdrop-filter:blur(30px) saturate(1.35);
+  border:1px solid rgba(255,255,255,.07);border-bottom:0;border-radius:var(--r-lg) var(--r-lg) 0 0;box-shadow:0 -20px 60px -20px rgba(0,0,0,.8);
+  transform:translateY(24px);transition:transform .38s var(--ease-spring)}
+.cv-view.in .cv-panel{transform:none}
+.cv-eye{display:flex;align-items:center;gap:8px;line-height:1.2}
+.cv-panel h2{font:700 30px/1 var(--display);letter-spacing:.03em;text-transform:uppercase}
+.cv-text{color:var(--fg-2);font-size:15px;line-height:1.45}
+.cv-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:6px}
+.cv-actions .seg{flex:1 1 180px}
+.cv-actions .pill{flex:1 1 auto}
+.cv-actions .pill:disabled{opacity:.6}
+/* telas largas: painel flutuando à direita, palco ocupa o resto */
+@media (min-width:1024px){
+  .cv-panel{left:auto;right:32px;bottom:32px;width:400px;border-bottom:1px solid rgba(255,255,255,.07);border-radius:var(--r-lg)}
+  .cv-stage{inset:0 464px 0 0}
+}
+@media (orientation:landscape) and (max-height:500px){
+  .cv-panel{left:auto;right:max(12px,env(safe-area-inset-right));bottom:12px;width:340px;padding:14px 16px;border-radius:var(--r-lg);border-bottom:1px solid rgba(255,255,255,.07)}
+  .cv-panel h2{font-size:24px}
+  .cv-stage{inset:0 360px 0 0}
+}
+
 /* ===== coleção 2D: fallback para GPU indisponível ou contexto perdido ===== */
 .demo-notice{position:relative;margin:12px auto;padding:10px 16px;max-width:880px;border:1px solid var(--line-2);border-radius:var(--r-sm);color:var(--fg-2);background:var(--panel);font-size:13px}
 .acervo>.demo-notice{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));left:16px;right:16px;width:fit-content;z-index:5;pointer-events:none}
