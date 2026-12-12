@@ -123,16 +123,18 @@ function cap(d: CDrop) {
   const dome = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 24, 0, Math.PI * 2, 0, Math.PI / 2), mat);
   dome.scale.y = 0.72;
   const brimShape = new THREE.Shape();
-  brimShape.moveTo(-R * 0.94, 0); brimShape.bezierCurveTo(-R * 0.94, R * 1.05, R * 0.94, R * 1.05, R * 0.94, 0);
+  brimShape.moveTo(-R * 0.94, 0); brimShape.bezierCurveTo(-R * 0.94, R * 1.3, R * 0.94, R * 1.3, R * 0.94, 0);
   brimShape.quadraticCurveTo(0, R * 0.9, -R * 0.94, 0);
   const brimGeo = new THREE.ExtrudeGeometry(brimShape, { depth: 0.3, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.12, bevelSegments: 3, curveSegments: 32 });
   brimGeo.rotateX(Math.PI / 2);
   const brim = new THREE.Mesh(brimGeo, new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.9 }));
-  brim.position.set(0, 0.25, 0.2); brim.rotation.x = 0.1;
+  brim.position.set(0, 0.25, 0.2); brim.rotation.x = 0.18;
   const button = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 12), new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.8 }));
   button.position.y = R * 0.72; button.scale.y = 0.6;
   const inner = new THREE.Group(); inner.add(dome, brim, button);
-  inner.position.y = -R * 0.36; inner.rotation.x = 0.16;
+  // De frente e na altura dos olhos, a aba aparece só como uma linha e o boné parece uma tigela.
+  // Inclinar para a câmera e girar 3/4 mostra a aba de cima, que é o que faz ler "boné".
+  inner.position.y = -R * 0.3; inner.rotation.set(0.55, -0.5, 0);
   const group = new THREE.Group(); group.add(inner);
   return { group, textures: [map] };
 }

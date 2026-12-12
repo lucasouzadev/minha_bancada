@@ -79,9 +79,21 @@ function heart(g: G, s: number) {
   g.bezierCurveTo(0, -s * 0.88, s * 0.1, -s * 1.02, s * 0.3, -s * 1.06);
   g.bezierCurveTo(s * 0.8, -s * 1.15, s * 0.95, -s * 0.3, 0, 0);
 }
-export function clover(g: G, cx: number, cy: number, s: number, color: string, rot = 0, leaves = 4) {
-  g.save(); g.translate(cx, cy); g.rotate(rot); g.fillStyle = color;
-  for (let i = 0; i < leaves; i++) { g.save(); g.rotate((i / leaves) * Math.PI * 2); g.beginPath(); heart(g, s * 0.5); g.fill(); g.restore(); }
+/**
+ * Trevo de 3 ou 4 folhas em coração, com caule. As folhas ficam um pouco afastadas do centro e ganham
+ * um contorno na cor do fundo (`paper`): sem esse vão, as folhas se fundem e o trevo vira uma nuvem.
+ */
+export function clover(g: G, cx: number, cy: number, s: number, color: string, rot = 0, leaves = 4, paper?: string) {
+  g.save(); g.translate(cx, cy); g.rotate(rot);
+  g.strokeStyle = color; g.lineCap = 'round'; g.lineWidth = s * 0.07;
+  g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(s * 0.12, s * 0.3, s * 0.32, s * 0.5); g.stroke();
+  g.fillStyle = color;
+  for (let i = 0; i < leaves; i++) {
+    g.save(); g.rotate((i / leaves) * Math.PI * 2 + (leaves === 3 ? Math.PI : Math.PI / 4)); g.translate(0, -s * 0.05);
+    g.beginPath(); heart(g, s * 0.46); g.fill();
+    if (paper) { g.strokeStyle = paper; g.lineWidth = s * 0.035; g.stroke(); }
+    g.restore();
+  }
   g.restore();
 }
 
@@ -172,12 +184,13 @@ export function cat(g: G, cx: number, cy: number, s: number, line: string, eyes:
 export function motif(g: G, m: Motif, cx: number, cy: number, s: number, ink: string, accent: string, paper: string, rnd: Rnd) {
   switch (m) {
     case 'clovers': {
-      const spots: [number, number, number][] = [[-0.28, -0.05, 0.42], [0.06, 0.08, 0.5], [0.34, -0.12, 0.34], [0.2, 0.36, 0.22], [-0.05, -0.34, 0.18]];
-      spots.forEach(([x, y, k]) => clover(g, cx + x * s, cy + y * s, k * s, ink, rnd() * Math.PI, rnd() < 0.3 ? 3 : 4));
+      // trevos espalhados sem se tocar, para cada um ser lido como trevo
+      const spots: [number, number, number][] = [[-0.3, -0.16, 0.36], [0.1, 0.02, 0.42], [0.38, -0.3, 0.24], [0.32, 0.36, 0.2], [-0.2, 0.3, 0.18]];
+      spots.forEach(([x, y, k]) => clover(g, cx + x * s, cy + y * s, k * s, ink, (rnd() - 0.5) * 0.9, rnd() < 0.3 ? 3 : 4, paper));
       ladybug(g, cx + 0.12 * s, cy + 0.16 * s, s * 0.07, accent, ink === '#f1efe9' ? '#151517' : ink);
       break;
     }
-    case 'clover': clover(g, cx, cy, s * 0.7, ink, 0.2); break;
+    case 'clover': clover(g, cx, cy, s * 0.7, ink, 0.2, 4, paper); break;
     case 'ladybug': {
       if (accent === '#e8892a') {   // Sexta-feira: mancha verde atrás
         g.save(); g.fillStyle = '#5cbf4a'; g.globalAlpha = 0.9;

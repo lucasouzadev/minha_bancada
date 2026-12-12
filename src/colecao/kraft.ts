@@ -85,9 +85,10 @@ export async function mysteryFaces() {
     g.save(); g.fillStyle = 'rgba(232,214,170,.55)'; g.fillRect(0, h * 0.44, w, h * 0.09);
     g.strokeStyle = 'rgba(120,90,50,.25)'; g.lineWidth = 2; g.strokeRect(-2, h * 0.44, w + 4, h * 0.09); g.restore();
     if (f === 'front') {
-      g.save(); g.font = `700 ${w * 0.7}px "Barlow Condensed", system-ui, sans-serif`; g.textAlign = 'center';
-      g.fillStyle = '#c8173a'; g.globalAlpha = 0.92; g.fillText('?', w / 2 + 6, h * 0.62 + 6);
-      g.globalAlpha = 1; g.lineWidth = 7; g.strokeStyle = INK; g.strokeText('?', w / 2, h * 0.62); g.restore();
+      g.save(); g.font = `700 ${w * 0.56}px "Barlow Condensed", system-ui, sans-serif`; g.textAlign = 'center';
+      // "?" mais baixo e menor, para não cobrir o "MISTERIOSA"
+      g.fillStyle = '#c8173a'; g.globalAlpha = 0.92; g.fillText('?', w / 2 + 6, h * 0.74 + 6);
+      g.globalAlpha = 1; g.lineWidth = 7; g.strokeStyle = INK; g.strokeText('?', w / 2, h * 0.74); g.restore();
       handLetters(g, 'CAIXA', w * 0.1, h * 0.16, w * 0.17, INK, rnd);
       handLetters(g, 'MISTERIOSA', w * 0.1, h * 0.27, w * 0.15, INK, rnd, { fill: false });
       for (const [x, y, r] of [[0.16, 0.8, 0.3], [0.84, 0.74, -0.4], [0.78, 0.9, 0.9]] as const) ladybug(g, w * x, h * y, w * 0.08, '#c8173a', INK, r);
