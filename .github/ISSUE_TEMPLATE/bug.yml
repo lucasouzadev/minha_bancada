@@ -1,0 +1,24 @@
+name: Relatar um problema
+description: Algo não funciona ao explorar ou editar a bancada.
+body:
+  - type: markdown
+    attributes:
+      value: Não envie chave admin, dados pessoais ou dumps da coleção. Suspeitas de vulnerabilidade devem usar um canal privado de segurança disponível.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Onde aconteceu?
+      options: [Demonstração, Coleção pública, Editor, Ambiente local]
+    validations: {required: true}
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Passos, resultado esperado e observado
+      description: Inclua o endereço da tela sem dados privados.
+    validations: {required: true}
+  - type: textarea
+    id: environment
+    attributes:
+      label: Aparelho e navegador
+      description: Sistema, versão do navegador, tamanho aproximado da tela e se apareceu a visualização 2D.
+    validations: {required: true}
