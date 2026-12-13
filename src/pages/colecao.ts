@@ -4,6 +4,7 @@ import { Spring } from '../anim';
 import { buildBox, type BuiltBox } from '../box';
 import { DROPS, KIND_LABEL, pad3, RARITY, START_OWNED, type CDrop } from '../colecao/data';
 import { dropFaces, KBOX, mysteryFaces } from '../colecao/kraft';
+import { carregarModelos } from '../colecao/modelos';
 import { buildPiece, type Piece } from '../colecao/pieces';
 import { buildRail, wallShadow } from '../colecao/rack';
 import { GL } from '../gl';
@@ -78,6 +79,7 @@ export async function colecaoPage(root: HTMLElement): Promise<Page> {
   const fill = new THREE.DirectionalLight(0xdfe6ff, 0.35); fill.position.set(6, 0, 3);
   gl.scene.add(key, fill);
 
+  await carregarModelos();   // malhas simuladas no Blender; sem elas, o gerador procedural
   const rows: Row[] = [];
   const slots: Slot[] = DROPS.map((d, i) => {
     const piece = buildPiece(d, { ppc: 12 });

@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import type { CDrop } from './data';
 import { canvas, motif, rng, seedOf, type Rnd } from './draw';
+import { deformador, modelo, type Modelo } from './modelos';
 
 /**
- * Peças em 3D feitas em código (sem arquivo de modelo), penduradas num cabide de madeira com gancho cromado.
+ * Peças em 3D penduradas num cabide de madeira com gancho cromado.
  *
+ * Camiseta e moletom usam, quando carregada, a malha simulada no Blender (tools/roupas/simular.py →
+ * public/roupas/<tipo>.json, ver modelos.ts): o tecido de verdade caído no cabide. Estampa, golas, barras e
+ * cordões são aplicados por cima dela, a partir do mesmo molde 2D. Sem o arquivo, entra o gerador abaixo.
+ *
+ * Gerador procedural (fallback):
  * Roupa = dois painéis (frente e verso) com o mesmo contorno, costurados na borda e "inflados" para dentro:
  *   - o contorno vira malha triangular, refinada até as arestas terem ~1,4 cm;
  *   - cada vértice sobe em z pela distância até a borda (perfil de arco: a borda fecha com a tangente certa);
@@ -242,7 +248,7 @@ interface Spec {
   /** Ponta do ombro (para o cabide) e altura do pescoço. */
   hangerTip: P2;
   /** Peça de apoio extra (capuz, cordões, bolso): desenhada na estampa e/ou modelada. */
-  extras?: (ctx: { group: THREE.Group; fabric: THREE.Material; field: Field; mats: THREE.Material[]; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }) => void;
+  extras?: (ctx: { group: THREE.Group; fabric: THREE.Material; field: Field; mats: THREE.Material[]; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[]; warp?: (x: number, y: number) => THREE.Vector3; model?: Modelo; hung?: boolean }) => void;
   pocket?: P2[];
   cuffs?: P2[][];
   hoodLining?: boolean;
@@ -299,7 +305,8 @@ function hoodieSpec(d: CDrop): Spec {
   const neckR: P2 = [8.6, 0.6];
   const bottom = -66;
   const hemPts = qcurve([23.4, -64.6], [12, -67], [0, bottom], 8);
-  const right: P2[] = [[25.0, -7.0], [31.4, -60.4], [25.2, -61.0], ...hemPts];
+  // manga solta do corpo por uma fenda abaixo da axila (o mesmo molde de tools/roupas/simular.py)
+  const right: P2[] = [[25.0, -7.0], [30.0, -26.0], [32.0, -58.5], [25.8, -59.6], [24.9, -27.4], [23.7, -27.8], [23.6, -64.0], ...hemPts];
   const scoop = qcurve(mirrorX(neckR), [0, -20], neckR, 18);
   const contour = roundCorners(closeContour(neckR, right, scoop), 1.6);
   const T0 = 3.9, R = 8;
@@ -330,7 +337,7 @@ function hoodieSpec(d: CDrop): Spec {
     contour, neck: scoop, bottom, field, hangerTip: [23.6, -6.3], hoodLining: true,
     hems: [
       [hemPts.concat(hemPts.slice(0, -1).reverse().map(mirrorX)), 0.9],
-      [[[31.4, -60.4], [25.2, -61.0]], 0.9], [[[-31.4, -60.4], [-25.2, -61.0]], 0.9],
+      [[[32.0, -58.5], [25.8, -59.6]], 0.9], [[[-32.0, -58.5], [-25.8, -59.6]], 0.9],
     ],
     seams: [
       [[9.2, -0.6], [24.5, -7.6]], [[-9.2, -0.6], [-24.5, -7.6]],
@@ -338,15 +345,15 @@ function hoodieSpec(d: CDrop): Spec {
       [[-23, -62.2], [0, -63.4], [23, -62.2]],
     ],
     pocket: [[-11.6, -42.5], [11.6, -42.5], [13.8, -56.5], [-13.8, -56.5]],
-    cuffs: [[[31.2, -56.2], [25.4, -56.8]], [[-31.2, -56.2], [-25.4, -56.8]]],
+    cuffs: [[[31.8, -54.6], [25.6, -55.6]], [[-31.8, -54.6], [-25.6, -55.6]]],
     print: { at: [0, d.motif === 'dragon' || d.motif === 'branches' ? -32 : -29], size: d.motif === 'dragon' || d.motif === 'branches' ? 42 : 24 },
-    extras({ group, fabric, field: f, mats, geos, meshes }) {
+    extras({ group, fabric, field: f, mats, geos, meshes, warp, model, hung }) {
       // cordões do capuz, sobre o tecido
       const cordMat = new THREE.MeshStandardMaterial({ color: d.color < '#7' ? '#e6e3dc' : '#cfcbc2', roughness: 0.75 });
       const tipMat = new THREE.MeshStandardMaterial({ color: '#9a9aa2', roughness: 0.3, metalness: 0.85 });
       mats.push(cordMat, tipMat);
       for (const k of [-1, 1]) {
-        const path = cord(k).map(([x, y]) => new THREE.Vector3(x, y, f(x, y, 12, 1) + 0.55));
+        const path = cord(k).map(([x, y]) => (warp ? warp(x, y).add(new THREE.Vector3(0, 0, 0.55)) : new THREE.Vector3(x, y, f(x, y, 12, 1) + 0.55)));
         const geo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path), 16, 0.34, 8); geos.push(geo);
         const tg = new THREE.CylinderGeometry(0.42, 0.42, 1.8, 10); geos.push(tg);
         const tip = new THREE.Mesh(tg, tipMat); const [lx, ly, lz] = [path[2].x, path[2].y - 0.6, path[2].z];
@@ -359,6 +366,23 @@ function hoodieSpec(d: CDrop): Spec {
       const hf: Field = (x, _y, dd, side) => 3.2 * Math.sqrt(1 - Math.pow(1 - clamp(dd / 6, 0, 1), 2)) + 0.8 * Math.sin(x * 0.7 + side) * smooth(0, 3, dd);
       const hm1 = new THREE.MeshStandardMaterial({ color: new THREE.Color(d.color).multiplyScalar(0.82), roughness: 0.95, side: THREE.DoubleSide });
       mats.push(hm1);
+      if (warp) {
+        // com o corpo simulado: capuz como uma casca lisa atrás da nuca (só o alto aparece acima do decote),
+        // apoiada nas costas — achatada na frente, mais cheia atrás, com a borda de baixo afinando
+        const g = new THREE.SphereGeometry(1, 48, 24); geos.push(g);
+        const p = g.getAttribute('position');
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+          p.setXYZ(i, x * 11 * (1 - 0.2 * Math.max(0, -y)), y * 8.2, z * (z > 0 ? 4.2 : 4.4));
+        }
+        g.computeVertexNormals();
+        const back = warp(0, -4);   // superfície das costas na altura da nuca
+        // sem cabide (deitado na caixa) o capuz não fica em pé: desce para trás do decote
+        const mesh = new THREE.Mesh(g, hm1); mesh.position.set(0, hung ? -3.6 : -7.5, Math.min(back.z, 0) - 4.4);
+        mesh.rotation.x = -0.32; mesh.userData.ghost = true; group.add(mesh); meshes.push(mesh);
+        void model;
+        return;
+      }
       const hg = panel(hm, hb, hf, 1, -4.6); geos.push(hg);
       const hbk = panel(hm, hb, hf, -1, -4.6); geos.push(hbk);
       for (const g of [hg, hbk]) { const mesh = new THREE.Mesh(g, hm1); mesh.userData.ghost = true; group.add(mesh); meshes.push(mesh); }
@@ -453,15 +477,16 @@ function hook(mats: THREE.Material[], geos: THREE.BufferGeometry[]) {
   return new THREE.Mesh(geo, m);
 }
 
-function hanger(mats: THREE.Material[], geos: THREE.BufferGeometry[], tip: P2, wide = true) {
+function hanger(mats: THREE.Material[], geos: THREE.BufferGeometry[], tip: P2, curve?: Modelo['hanger']) {
   const wood = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.5, metalness: 0.05 }); mats.push(wood);
   const metal = new THREE.MeshStandardMaterial({ color: '#c8c9ce', metalness: 1, roughness: 0.3 }); mats.push(metal);
   const g = new THREE.Group();
-  const apex = new THREE.Vector3(0, 1.7, 0);
   for (const k of [-1, 1]) {
-    const end = new THREE.Vector3(k * tip[0], tip[1] + 0.1, 0);
-    const curve = new THREE.QuadraticBezierCurve3(apex.clone().setX(k * 0.4), new THREE.Vector3(k * tip[0] * 0.5, 1.1 + tip[1] * 0.18, 0), end);
-    const geo = new THREE.TubeGeometry(curve, 20, 0.56, 10); geos.push(geo);
+    // com modelo simulado: o mesmo braço em que a peça assentou (passa por dentro dos ombros)
+    const [a, c, b] = curve ?? [[0.4, 1.7], [tip[0] * 0.5, 1.1 + tip[1] * 0.18], [tip[0], tip[1] + 0.1]];
+    const end = new THREE.Vector3(k * b[0], b[1], 0);
+    const arm = new THREE.QuadraticBezierCurve3(new THREE.Vector3(k * a[0], a[1], 0), new THREE.Vector3(k * c[0], c[1], 0), end);
+    const geo = new THREE.TubeGeometry(arm, 20, 0.56, 10); geos.push(geo);
     const cap = new THREE.SphereGeometry(0.56, 12, 8); geos.push(cap);
     const e = new THREE.Mesh(cap, wood); e.position.copy(end);
     g.add(new THREE.Mesh(geo, wood), e);
@@ -470,7 +495,6 @@ function hanger(mats: THREE.Material[], geos: THREE.BufferGeometry[], tip: P2, w
   const block = new THREE.Mesh(nb, wood); block.position.set(0, 1.0, 0); g.add(block);
   const sv = new THREE.CylinderGeometry(0.42, 0.42, 1.6, 12); geos.push(sv);
   const swivel = new THREE.Mesh(sv, metal); swivel.position.set(0, 2.9, 0); g.add(swivel);
-  void wide;
   return g;
 }
 
@@ -519,6 +543,35 @@ function capParts(d: CDrop, mats: THREE.Material[], geos: THREE.BufferGeometry[]
   return { inner, dome, brim, button, Hc, R };
 }
 
+/* ---------- malha simulada ---------- */
+
+/** Frente e verso a partir do modelo do Blender: mesmas posições, UV planar do molde (igual à do procedural). */
+function simulated(m: Modelo, box: Box): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const n = m.pos.length / 3;
+  const make = (idx: Uint32Array, side: 1 | -1) => {
+    const uv = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const u = (m.rest[i * 2] - box.x0) / box.w;
+      uv[i * 2] = side > 0 ? u : 1 - u; uv[i * 2 + 1] = (m.rest[i * 2 + 1] - box.y0) / box.h;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setIndex(new THREE.BufferAttribute(idx, 1)); g.computeVertexNormals();
+    return g;
+  };
+  return [make(m.front, 1), make(m.back, -1)];
+}
+/** Pontos a cada ~1 cm ao longo de uma linha do molde (para os tubos seguirem as ondas do tecido). */
+function densify(line: P2[], step = 1): P2[] {
+  const out: P2[] = [line[0]];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], k = Math.max(1, Math.round(dist(a, b) / step));
+    for (let j = 1; j <= k; j++) out.push([a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k]);
+  }
+  return out;
+}
+
 /* ---------- peça ---------- */
 
 export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
@@ -551,36 +604,47 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
   } else {
     const spec = d.kind === 'hoodie' ? hoodieSpec(d) : teeSpec(d);
     const box = boxOf(spec.contour);
-    const m = mesh2d(spec.contour, 2.0);
+    const m = modelo(d.kind) ? null! : mesh2d(spec.contour, 2.0);
     const fmap = frontPrint(d, spec, box, ppc), bmap = backPrint(d, spec, box, Math.max(5, ppc * 0.5));
     texs.push(fmap, bmap);
     const bump = weave(); const rep = [box.w / 2.6, box.h / 2.6] as const;
     const wv = bump.clone(); wv.needsUpdate = true; wv.repeat.set(rep[0], rep[1]); texs.push(wv);
-    const fabricFront = new THREE.MeshStandardMaterial({ map: fmap, roughness: 0.93, side: THREE.DoubleSide, bumpMap: wv, bumpScale: 0.5 });
-    const fabricBack = new THREE.MeshStandardMaterial({ map: bmap, roughness: 0.93, side: THREE.DoubleSide, bumpMap: wv, bumpScale: 0.5 });
-    mats.push(fabricFront, fabricBack);
-    const gf = panel(m, box, spec.field, 1), gb = panel(m, box, spec.field, -1);
+    // algodão: fosco, com o brilho aveludado de fibra nas bordas que viram para fora da luz (sheen)
+    const dark = d.color < '#7';
+    const cloth = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial({
+      roughness: 0.93, bumpMap: wv, bumpScale: 0.5, sheen: dark ? 0.35 : 0.55, sheenRoughness: 0.75,
+      sheenColor: new THREE.Color(d.color).lerp(new THREE.Color('#ffffff'), dark ? 0.22 : 0.55), ...o,
+    });
+    const fabricFront = cloth({ map: fmap, side: THREE.DoubleSide });
+    const fabricBack = cloth({ map: bmap, side: THREE.DoubleSide });
+    // barras enroladas: a cor lisa do tecido (o tubo tem UV própria; com a estampa, pegava pedaços do desenho)
+    const plain = cloth({ color: d.color });
+    mats.push(fabricFront, fabricBack, plain);
+    const model = modelo(d.kind);
+    const warp = model ? deformador(model) : undefined;
+    const [gf, gb] = model ? simulated(model, box) : [panel(m, box, spec.field, 1), panel(m, box, spec.field, -1)];
     geos.push(gf, gb);
     const front = new THREE.Mesh(gf, fabricFront), back = new THREE.Mesh(gb, fabricBack);
     front.userData.ghost = back.userData.ghost = true; meshes.push(front, back);
     const garment = new THREE.Group(); garment.add(front, back);
     // gola canelada (um tubo em volta do decote) e barras enroladas nas costuras
-    const trim = new THREE.MeshStandardMaterial({ color: new THREE.Color(d.color).multiplyScalar(d.color < '#7' ? 1.25 : 0.9), roughness: 0.95, bumpMap: wv, bumpScale: 0.8 }); mats.push(trim);
-    const neckPts = spec.neck.map(([x, y]) => new THREE.Vector3(x, y, 0));
+    const trim = cloth({ color: new THREE.Color(d.color).multiplyScalar(d.color < '#7' ? 1.25 : 0.9), roughness: 0.95, bumpScale: 0.8 }); mats.push(trim);
+    const lift = (x: number, y: number) => (warp ? warp(x, y) : new THREE.Vector3(x, y, 0));
+    const neckPts = spec.neck.map(([x, y]) => lift(x, y));
     const collar = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(neckPts), 48, d.kind === 'hoodie' ? 0.95 : 0.8, 8); geos.push(collar);
     const collarMesh = new THREE.Mesh(collar, trim); collarMesh.userData.ghost = true; garment.add(collarMesh); meshes.push(collarMesh);
     for (const [line, r] of spec.hems) {
-      const g3 = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line.map(([x, y]) => new THREE.Vector3(x, y, 0)), false, 'centripetal'), Math.max(8, line.length * 3), r, 8); geos.push(g3);
-      const hm = new THREE.Mesh(g3, r > 0.8 ? trim : fabricFront); hm.userData.ghost = true; garment.add(hm); meshes.push(hm);
+      const g3 = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(densify(line).map(([x, y]) => lift(x, y)), false, 'centripetal'), Math.max(8, line.length * 6), r, 8); geos.push(g3);
+      const hm = new THREE.Mesh(g3, r > 0.8 ? trim : plain); hm.userData.ghost = true; garment.add(hm); meshes.push(hm);
     }
-    spec.extras?.({ group: garment, fabric: fabricFront, field: spec.field, mats, geos, meshes });
+    spec.extras?.({ group: garment, fabric: fabricFront, field: spec.field, mats, geos, meshes, warp, model, hung });
     garment.position.y = hung ? -DROP : 0;
     body.add(garment);
     if (hung) {
-      const hg = hanger(mats, geos, spec.hangerTip); hg.position.y = -DROP; body.add(hg);
+      const hg = hanger(mats, geos, spec.hangerTip, model?.hanger); hg.position.y = -DROP; body.add(hg);
     }
     width = box.w;
-    shadow = spec.contour.map(([x, y]) => [x, y - (hung ? DROP : 0)] as [number, number]);
+    shadow = spec.contour.map(([x, y]) => { const v = lift(x, y); return [v.x, v.y - (hung ? DROP : 0)] as [number, number]; });
     if (hung) shadow.push([-1.2, -DROP + 3], [-0.6, -0.5], [0.6, -0.5], [1.2, -DROP + 3]);
   }
 

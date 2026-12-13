@@ -43,4 +43,14 @@ test.describe('/colecao — arara @flow', () => {
     await page.getByTestId('acao').click();
     await expect(count).not.toHaveText(before ?? '', { timeout: 20_000 });
   });
+
+  test('sem os modelos simulados, cai no gerador procedural', async ({ page, errors }) => {
+    void errors;
+    await page.route('**/roupas/*.json', (r) => r.fulfill({ status: 404, body: '' }));
+    await page.goto('/colecao');
+    await expect(page.getByTestId('peca')).toHaveCount(9, { timeout: 60_000 });
+    await page.getByTestId('peca').first().focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('viewer')).toBeVisible();
+  });
 });
