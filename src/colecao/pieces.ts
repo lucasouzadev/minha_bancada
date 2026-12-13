@@ -595,6 +595,7 @@ function densify(line: P2[], step = 1): P2[] {
 export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
   const hung = opts.hung !== false, ppc = opts.ppc ?? 14;
   const mats: THREE.Material[] = [], geos: THREE.BufferGeometry[] = [], texs: THREE.Texture[] = [], meshes: THREE.Mesh[] = [];
+  const hideWhenGhost: THREE.Mesh[] = [];
   const group = new THREE.Group(), spin = new THREE.Group();
   let shadow: [number, number][] = [];
   let width = 0;
@@ -622,7 +623,7 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
   } else {
     const spec = d.kind === 'hoodie' ? hoodieSpec(d) : teeSpec(d);
     const box = boxOf(spec.contour);
-    const m = modelo(d.kind) ? null! : mesh2d(spec.contour, 2.0);
+    const m = modelo(d.kind, d.n) ? null! : mesh2d(spec.contour, 2.0);
     const fmap = frontPrint(d, spec, box, ppc), bmap = backPrint(d, spec, box, Math.max(5, ppc * 0.5));
     texs.push(fmap, bmap);
     const bump = weave(); const rep = [box.w / 2.6, box.h / 2.6] as const;
@@ -633,18 +634,22 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
       roughness: 0.93, bumpMap: wv, bumpScale: 0.5, sheen: dark ? 0.35 : 0.25, sheenRoughness: 0.8,
       sheenColor: new THREE.Color(d.color).lerp(new THREE.Color('#ffffff'), dark ? 0.22 : 0.35), ...o,
     });
-    const fabricFront = cloth({ map: fmap, side: THREE.DoubleSide });
-    const fabricBack = cloth({ map: bmap, side: THREE.DoubleSide });
+    const fabricFront = cloth({ map: fmap });
+    const fabricBack = cloth({ map: bmap });
+    // avesso: o lado de dentro, visto pelo decote, pelos punhos e pela barra abertos — sem estampa, mais escuro
+    const inside = cloth({ color: new THREE.Color(d.color).multiplyScalar(dark ? 1 : 0.8), side: THREE.BackSide, sheen: 0 });
     // barras enroladas: a cor lisa do tecido (o tubo tem UV própria; com a estampa, pegava pedaços do desenho)
     const plain = cloth({ color: d.color });
-    mats.push(fabricFront, fabricBack, plain);
-    const model = modelo(d.kind);
+    mats.push(fabricFront, fabricBack, inside, plain);
+    const model = modelo(d.kind, d.n);
     const warp = model ? deformador(model) : undefined;
     const [gf, gb] = model ? simulated(model, box) : [panel(m, box, spec.field, 1), panel(m, box, spec.field, -1)];
     geos.push(gf, gb);
     const front = new THREE.Mesh(gf, fabricFront), back = new THREE.Mesh(gb, fabricBack);
+    const inF = new THREE.Mesh(gf, inside), inB = new THREE.Mesh(gb, inside);
     front.userData.ghost = back.userData.ghost = true; meshes.push(front, back);
-    const garment = new THREE.Group(); garment.add(front, back);
+    const garment = new THREE.Group(); garment.add(front, back, inF, inB);
+    mats.push(inside); hideWhenGhost.push(inF, inB);
     // gola canelada (um tubo em volta do decote) e barras enroladas nas costuras
     const trim = cloth({ color: new THREE.Color(d.color).multiplyScalar(d.color < '#7' ? 1.25 : 0.9), roughness: 0.95, bumpScale: 0.8 }); mats.push(trim);
     const lift = (x: number, y: number) => (warp ? warp(x, y) : new THREE.Vector3(x, y, 0));
@@ -684,7 +689,7 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
   mats.push(ghost);
   return {
     group, spin, size, height, width, shadow,
-    setGhost(on) { real.forEach((mat, mesh) => { mesh.material = on ? ghost : mat; }); },
+    setGhost(on) { real.forEach((mat, mesh) => { mesh.material = on ? ghost : mat; }); hideWhenGhost.forEach((m) => { m.visible = !on; }); },
     dispose() { geos.forEach((g) => g.dispose()); mats.forEach((mt) => mt.dispose()); texs.forEach((t) => t.dispose()); },
   };
 }

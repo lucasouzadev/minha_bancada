@@ -58,8 +58,10 @@ def tee():
     hem = qcurve((25.6, -67.0), (13, -67.7), (0, bottom), 8)
     right = [(27.0, -5.6), (35.5, -15.5), (31.0, -23.5), (25.3, -24.0), *hem]
     scoop = qcurve(mirror(neck_r), (0, -14), neck_r, 16)
+    cuff = [(35.5, -15.5), (31.0, -23.5)]
     return dict(contour=round_corners(close_contour(neck_r, right, scoop), 1.4), tip=(21.0, -3.8),
                 shoulder=[(neck_r[0], 0), (27.0, -5.6)], gap=1.0,
+                openings=[scoop, cuff, [mirror(p) for p in cuff], hem + [mirror(p) for p in reversed(hem[:-1])]],
                 sleeve=((25.8, -22.0), math.radians(6), 24.5, 28.5))
 
 def hoodie():
@@ -69,8 +71,10 @@ def hoodie():
     # da lateral do corpo, que desce até a barra (é o que deixa a manga cair e dobrar)
     right = [(25.0, -7.0), (30.0, -26.0), (32.0, -58.5), (25.8, -59.6), (24.9, -27.4), (23.7, -27.8), (23.6, -64.0), *hem]
     scoop = qcurve(mirror(neck_r), (0, -20), neck_r, 18)
+    cuff = [(32.0, -58.5), (25.8, -59.6)]
     return dict(contour=round_corners(close_contour(neck_r, right, scoop), 1.6), tip=(20.5, -4.9),
-                shoulder=[(neck_r[0], 0.6), (25.0, -7.0)], gap=1.2)
+                shoulder=[(neck_r[0], 0.6), (25.0, -7.0)], gap=1.2,
+                openings=[scoop, cuff, [mirror(p) for p in cuff], [(23.6, -64.0)] + hem + [mirror(p) for p in reversed(hem[:-1])] + [(-23.6, -64.0)]])
 
 # ---------- malha 2D ----------
 
@@ -153,27 +157,38 @@ def pose(spec, x, y):
     rx, ry = px + dx * math.cos(th) - dy * math.sin(th), py + dx * math.sin(th) + dy * math.cos(th)
     return k * rx, ry
 
+def polyline_dist(p, line):
+    return min(seg_dist(p, line[i], line[i + 1]) for i in range(len(line) - 1))
+
 def shell(spec, h, seed):
-    """Frente e costas costuradas na borda: um único objeto de tecido fechado, com o molde como forma de repouso."""
+    """Frente e costas costuradas só onde a roupa tem costura (ombro, manga, lateral). Decote, punhos e barra
+    ficam abertos: ali a borda da frente e a do verso são vértices diferentes, e o tecido abre como numa peça
+    de verdade (nada de "saco" fechado). O molde plano é a forma de repouso."""
     P, T, nb = mesh2d(spec['contour'], h, seed)
     g = spec['gap']
     rnd = random.Random(seed * 7 + 3)
     border = P[:nb]
     n = len(P)
+    is_open = [any(polyline_dist(P[i], l) < 0.45 for l in spec.get('openings', [])) for i in range(nb)]
     # interior: frente em +gap, verso em -gap, afinando até a costura (perfil de arco, como no gerador)
     zs = [0.0] * nb
     for i in range(nb, n):
         d = dist_to(border, P[i]); s_ = min(1, d / 2.5)
         zs.append(g * math.sqrt(1 - (1 - s_) ** 2))
-    order = list(range(n)) + list(range(nb, n))            # vértice -> ponto do molde
-    sides = [1] * n + [-1] * (n - nb)
+    for i in range(nb):
+        if is_open[i]: zs[i] = 0.35   # na abertura, frente e verso já saem separados
+    opened = [i for i in range(nb) if is_open[i]]
+    order = list(range(n)) + opened + list(range(nb, n))   # vértice -> ponto do molde
+    sides = [1] * n + [-1] * (len(order) - n)
     flat = [to_b(P[i][0], P[i][1], sides[k] * zs[i]) for k, i in enumerate(order)]
     posed = []
     for k, i in enumerate(order):
         x, y = pose(spec, *P[i])
-        posed.append(to_b(x, y, sides[k] * zs[i] + (rnd.random() - .5) * 0.05 if i >= nb else 0))
-    back_of = {i: n + (i - nb) for i in range(nb, n)}
-    bi = lambda i: i if i < nb else back_of[i]
+        noise = (rnd.random() - .5) * 0.05 if i >= nb else 0
+        posed.append(to_b(x, y, sides[k] * zs[i] + noise))
+    back_of = {i: n + k for k, i in enumerate(opened)}
+    back_of.update({i: n + len(opened) + (i - nb) for i in range(nb, n)})
+    bi = lambda i: back_of.get(i, i)
     faces = [(a, b, c) for a, b, c in T]                       # frente
     faces += [(bi(a), bi(c), bi(b)) for a, b, c in T]           # verso, invertido
     me = bpy.data.meshes.new('roupa'); me.from_pydata([tuple(v) for v in posed], [], faces); me.update()
@@ -181,9 +196,10 @@ def shell(spec, h, seed):
     ob.shape_key_add(name='Basis')
     key = ob.shape_key_add(name='molde')
     for d_, v in zip(key.data, flat): d_.co = v
-    # frente: vértices 0..n-1 (borda compartilhada); verso: borda + n..
     rest = [P[i] for i in order]
-    return ob, rest, len(T), nb
+    loops = [list(range(nb)), [bi(i) for i in range(nb)]]     # contorno da frente e do verso, em ordem
+    print(f'  costura: {nb - len(opened)} vértices; aberturas: {len(opened)}', flush=True)
+    return ob, rest, len(T), loops
 
 def bezier_tube(name, pts, r):
     cu = bpy.data.curves.new(name, 'CURVE'); cu.dimensions = '3D'
@@ -225,11 +241,12 @@ def hanger(spec):
         meshes.append(mo)
     return meshes
 
-def pin_group(ob, rest, spec, width=1.5, reach=13.0):
+def pin_group(ob, rest, spec, width=1.5, reach=None):
     """Prende só a costura do ombro perto do pescoço; dali até a ponta a peça se apoia no cabide (colisão)
     e o que passa da ponta cai — é daí que saem as dobras diagonais do ombro."""
     vg = ob.vertex_groups.new(name='pino')
     (ax, ay), (bx, by) = spec['shoulder']
+    reach = reach or spec['tip'][0] - 1.5   # a costura do ombro fica presa sobre todo o cabide
     t = (reach - ax) / (bx - ax); ex, ey = reach, ay + (by - ay) * t
     for i, (x, y) in enumerate(rest):
         d = min(seg_dist((x, y), (ax, ay), (ex, ey)), seg_dist((x, y), (-ax, ay), (-ex, ey)))
@@ -242,7 +259,7 @@ def cloth(ob, *, mass=0.3, tension=15, bend=0.5, self_col=True, pin='pino', qual
     s.quality = quality
     s.mass = mass
     s.air_damping = 6.0   # muito amortecimento: a peça assenta em vez de balançar como pêndulo
-    s.tension_stiffness = tension; s.compression_stiffness = tension * 0.15   # malha enruga fácil: pouca resistência a comprimir
+    s.tension_stiffness = tension; s.compression_stiffness = tension * 0.4   # malha enruga fácil: pouca resistência a comprimir
     s.shear_stiffness = tension * 0.3
     s.bending_stiffness = bend
     s.tension_damping = s.compression_damping = 4; s.shear_damping = 4; s.bending_damping = 0.4
@@ -284,34 +301,50 @@ def relax(cos, faces, iters, k):
         cur = nxt
     return cur
 
-def relax_border(cos, nb, iters, k):
-    """Alisa só a costura (os nb primeiros vértices, em ordem ao longo do contorno): a borda fica limpa,
-    como uma barra costurada, sem os dentes que a simulação deixa onde frente e verso se encontram."""
-    cur = [c.copy() for c in cos]
+def relax_border(cos, loop, iters, k):
+    """Alisa só o contorno (os vértices de `loop`, em ordem): a borda fica limpa, como uma barra costurada,
+    sem os dentes que a simulação deixa nas bordas."""
+    cur = [c.copy() for c in cos]; m = len(loop)
     for _ in range(iters):
         nxt = cur[:]
-        for i in range(nb):
-            m = (cur[(i - 1) % nb] + cur[(i + 1) % nb]) * 0.5
-            nxt[i] = cur[i].lerp(m, k)
+        for j in range(m):
+            a, b, c = loop[(j - 1) % m], loop[j], loop[(j + 1) % m]
+            nxt[b] = cur[b].lerp((cur[a] + cur[c]) * 0.5, k)
         cur = nxt
     return cur
 
 def to_three(v):
     return (v.x / M, v.z / M, -v.y / M)
 
-def simulate(kind, seed, frames, preview=None):
+def breeze(var, frames):
+    """Variação de caimento: um sopro curto (lateral e para a frente, sentido conforme a variação) mexe o tecido
+    no começo e some na metade da simulação; o resto dos quadros deixa a peça assentar em dobras diferentes."""
+    if var == 0: return
+    rnd = random.Random(var * 31 + 5)
+    bpy.ops.object.effector_add(type='WIND', location=(0, 0, -0.3))
+    w = bpy.context.object
+    side = 1 if var % 2 else -1
+    w.rotation_euler = (math.radians(90 + rnd.uniform(-25, 25)), 0, math.radians(90 * side + rnd.uniform(-35, 35)))
+    f = w.field; f.flow = 0.0; f.noise = 0.6; f.seed = var
+    end = max(20, frames // 2)
+    f.strength = rnd.uniform(1.6, 2.4); f.keyframe_insert('strength', frame=1)
+    f.keyframe_insert('strength', frame=end - 15)
+    f.strength = 0.0; f.keyframe_insert('strength', frame=end)
+
+def simulate(kind, seed, frames, preview=None, var=0):
     sc = clear()
     spec = tee() if kind == 'tee' else hoodie()
-    ob, rest, ntri, nb = shell(spec, 1.1, seed)
+    ob, rest, ntri, loops = shell(spec, 1.1, seed)
     pin_group(ob, rest, spec)
     hanger(spec)
     heavy = kind == 'hoodie'
-    cloth(ob, mass=0.4 if heavy else 0.35, tension=24, bend=0.3 if heavy else 0.22)   # algodão encorpado: dobra macia, sem murchar
+    cloth(ob, mass=0.4 if heavy else 0.35, tension=24, bend=0.8 if heavy else 0.6)   # algodão encorpado: dobra macia, sem murchar
+    breeze(var, frames)
     print(f'[{kind}] {len(ob.data.vertices)} vértices, {len(ob.data.polygons)} triângulos; simulando {frames} quadros…', flush=True)
     run(sc, frames)
     cos, faces = baked(ob)
     cos = relax(cos, faces, 2, 0.45)
-    cos = relax_border(cos, nb, 10, 0.5)
+    for loop in loops: cos = relax_border(cos, loop, 10, 0.5)
     out = {
         'kind': kind, 'seed': seed, 'hanger': [round(c, 3) for p in hanger_curve(spec) for c in p],
         'rest': [round(c, 1) for p in rest for c in p],
@@ -351,11 +384,14 @@ def main():
     preview = argv[argv.index('--preview') + 1] if '--preview' in argv else None
     frames = int(argv[argv.index('--frames') + 1]) if '--frames' in argv else 90
     os.makedirs(OUT, exist_ok=True)
+    variants = [int(v) for v in argv[argv.index('--var') + 1].split(',')] if '--var' in argv else [0]
     for kind in kinds:
-        data = simulate(kind, 3, frames, preview)
-        path = os.path.join(OUT, f'{kind}.json')
+      for var in variants:
+        data = simulate(kind, 3 + 17 * var, frames, preview, var)
+        name = kind if var == 0 else f'{kind}-{var}'
+        path = os.path.join(OUT, f'{name}.json')
         with open(path, 'w') as f: json.dump(data, f, separators=(',', ':'))
-        print(f'[{kind}] gravado {path} ({os.path.getsize(path) // 1024} KB)', flush=True)
-        if preview: render_preview(kind, preview)
+        print(f'[{name}] gravado {path} ({os.path.getsize(path) // 1024} KB)', flush=True)
+        if preview: render_preview(name, preview)
 
 main()

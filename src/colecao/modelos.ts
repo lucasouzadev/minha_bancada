@@ -18,13 +18,21 @@ export interface Modelo {
 const cache = new Map<string, Modelo>();
 let pending: Promise<void> | null = null;
 
-export function modelo(kind: string): Modelo | undefined { return cache.get(kind); }
+/** Variações de caimento por tipo (tee.json, tee-1.json, tee-2.json…): a mesma peça cai sempre do mesmo jeito,
+ *  mas peças vizinhas no arara não ficam com as dobras idênticas. */
+const VARIANTES = 3;
+
+export function modelo(kind: string, n = 0): Modelo | undefined {
+  const opts = [0, 1, 2].map((v) => cache.get(v ? `${kind}-${v}` : kind)).filter(Boolean) as Modelo[];
+  return opts.length ? opts[((n % opts.length) + opts.length) % opts.length] : undefined;
+}
 
 /** Carrega uma vez os modelos dos tipos pedidos; falhas ficam silenciosas (fallback procedural). */
 export function carregarModelos(kinds: string[] = ['tee', 'hoodie']): Promise<void> {
   if (pending) return pending;
   const base = import.meta.env.BASE_URL ?? '/';
-  pending = Promise.all(kinds.map(async (k) => {
+  const files = kinds.flatMap((k) => Array.from({ length: VARIANTES }, (_, v) => (v ? `${k}-${v}` : k)));
+  pending = Promise.all(files.map(async (k) => {
     try {
       const r = await fetch(`${base}roupas/${k}.json`);
       if (!r.ok) return;
