@@ -5,6 +5,8 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 export interface Stage {
   renderer: THREE.WebGLRenderer;
   setObject(obj: THREE.Object3D, size: THREE.Vector3, frameSize?: THREE.Vector3): void;
+  /** Disco de sombra no chão: some para peças penduradas. */
+  setShadow(on: boolean, strength?: number): void;
   onTick(fn: (dt: number) => void): void;
   controls: OrbitControls;
   dispose(): void;
@@ -19,12 +21,12 @@ function shadowTex() {
   return new THREE.CanvasTexture(c);
 }
 
-function setupLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer) {
+function setupLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, k = 1) {
   const pm = new THREE.PMREMGenerator(renderer);
   scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.7;
-  const key = new THREE.DirectionalLight(0xffffff, 1.4); key.position.set(3, 5, 4);
-  const rim = new THREE.DirectionalLight(0xbfc8ff, 0.5); rim.position.set(-5, 2, -4);
+  scene.environmentIntensity = 0.7 * k;
+  const key = new THREE.DirectionalLight(0xffffff, 1.4 * k); key.position.set(3, 5, 4);
+  const rim = new THREE.DirectionalLight(0xbfc8ff, 0.5 * k); rim.position.set(-5, 2, -4);
   scene.add(key, rim);
 }
 
@@ -36,7 +38,8 @@ function frame(camera: THREE.PerspectiveCamera, size: THREE.Vector3, aspect: num
   return Math.max(fitV, fitH) * 1.25;
 }
 
-export function createStage(host: HTMLElement, opts: { autoRotate?: boolean } = {}): Stage {
+/** `shadow: false` tira o disco de sombra do chão (para peças penduradas); `light` multiplica as luzes. */
+export function createStage(host: HTMLElement, opts: { autoRotate?: boolean; shadow?: boolean; light?: number } = {}): Stage {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   
@@ -44,7 +47,7 @@ export function createStage(host: HTMLElement, opts: { autoRotate?: boolean } = 
   host.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 500);
-  setupLights(scene, renderer);
+  setupLights(scene, renderer, opts.light ?? 1);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.enablePan = false;
@@ -54,7 +57,7 @@ export function createStage(host: HTMLElement, opts: { autoRotate?: boolean } = 
   controls.addEventListener('end', () => { if (opts.autoRotate) idleTimer = window.setTimeout(() => (controls.autoRotate = true), 3500); });
 
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false }));
-  shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
+  shadow.rotation.x = -Math.PI / 2; shadow.visible = opts.shadow !== false; scene.add(shadow);
 
   let current: THREE.Object3D | null = null;
   let curSize = new THREE.Vector3(1, 1, 1);
@@ -97,6 +100,7 @@ export function createStage(host: HTMLElement, opts: { autoRotate?: boolean } = 
       camera.position.set(0.55, 0.3, 1); fit(); resize();
     },
     onTick(fn) { ticks.push(fn); },
+    setShadow(on, strength = 1) { shadow.visible = on; (shadow.material as THREE.MeshBasicMaterial).opacity = strength; },
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); clearTimeout(idleTimer); controls.dispose(); renderer.dispose(); renderer.domElement.remove(); },
   };
 }
