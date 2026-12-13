@@ -9,12 +9,19 @@ export function buildRail(length: number) {
   const part = (geo: THREE.BufferGeometry, mat: THREE.Material) => { geos.push(geo); return new THREE.Mesh(geo, mat); };
   const bar = part(new THREE.CylinderGeometry(0.9, 0.9, length, 40, 1, true), chrome); bar.rotation.z = Math.PI / 2;
   g.add(bar);
+  // suportes de parede nas pontas (como na referência): copo que segura o trilho, braço até a parede e uma
+  // placa com dois parafusos. A parede fica 12 cm atrás do eixo dos ganchos (z = -12 no grupo da arara).
+  const toWall = 12 - 1.18;
   for (const s of [-1, 1]) {
-    // terminais: um tampão arredondado e uma argola, como nos trilhos de loja
-    const cap = part(new THREE.CylinderGeometry(1.35, 1.35, 1.6, 32), chrome); cap.rotation.z = Math.PI / 2; cap.position.x = s * (length / 2 + 0.6);
-    const ball = part(new THREE.SphereGeometry(1.35, 24, 16), chrome); ball.position.x = s * (length / 2 + 1.4);
-    const ring = part(new THREE.TorusGeometry(1.5, 0.22, 10, 32), dark); ring.rotation.y = Math.PI / 2; ring.position.x = s * (length / 2 - 1.2);
-    g.add(cap, ball, ring);
+    const x = s * (length / 2 + 0.2);
+    const cup = part(new THREE.CylinderGeometry(1.45, 1.45, 1.8, 32), chrome); cup.rotation.z = Math.PI / 2; cup.position.x = x;
+    const arm = part(new THREE.CylinderGeometry(0.7, 0.7, toWall, 20), chrome); arm.rotation.x = Math.PI / 2; arm.position.set(x, 0, -toWall / 2);
+    const plate = part(new THREE.BoxGeometry(3.4, 7.2, 0.6), chrome); plate.position.set(x, 0, -toWall + 0.3);
+    g.add(cup, arm, plate);
+    for (const yy of [-2.4, 2.4]) {
+      const screw = part(new THREE.CylinderGeometry(0.42, 0.42, 0.25, 16), dark); screw.rotation.x = Math.PI / 2; screw.position.set(x, yy, -toWall + 0.7);
+      g.add(screw);
+    }
   }
   g.position.z = -1.18;
   return { group: g, dispose() { geos.forEach((x) => x.dispose()); chrome.dispose(); dark.dispose(); } };

@@ -30,7 +30,7 @@ const loadOwned = (): Set<string> => {
 const saveOwned = (s: Set<string>) => { try { localStorage.setItem(STORE, JSON.stringify([...s])); } catch { /* modo privado */ } };
 
 const TICKER = ['Demo feita para a The Unlucky Cass', 'Peças e artes de exemplo', 'Passe o mouse e abra a peça', 'Abra a caixa misteriosa'];
-const IDLE_ROT = 1.12;          // rad: de lado, a peça vira uma fatia fina, como na arara
+const IDLE_ROT = 1.32;          // rad: quase de lado, a peça vira uma fatia fina, como na arara
 const PUSH = [0, 30, 13, 5];    // cm que as vizinhas se afastam da peça aberta (1ª, 2ª, 3ª…)
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -258,7 +258,7 @@ export async function colecaoPage(root: HTMLElement): Promise<Page> {
     stage.controls.addEventListener('start', () => { sway = 0; });
     stage.onTick((dt) => {
       vt += dt;
-      if (solo) solo.spin.rotation.y = calm ? 0 : Math.sin(vt * 0.9) * 0.42 * sway;
+      if (solo) solo.spin.rotation.y = calm ? 0 : Math.sin(vt * 0.9) * 0.1 * sway;   // de frente, só um respiro
       if (!built) return;
       if (calm) { openS.snap(openS.t); rise.snap(rise.t); } else { openS.step(dt); rise.step(dt); }
       built.box.setOpen(Math.max(0, openS.x));
@@ -314,7 +314,8 @@ export async function colecaoPage(root: HTMLElement): Promise<Page> {
     // só gira na horizontal: roupa pendurada não se vira de cabeça para baixo
     stage.controls.minPolarAngle = stage.controls.maxPolarAngle = Math.PI / 2;
     const tall = vStage.clientWidth < vStage.clientHeight * 0.85;   // tela de pé: a largura manda, então enquadra mais perto
-    stage.setObject(wrap, new THREE.Vector3(solo.width, solo.height, 12), new THREE.Vector3(solo.width * (tall ? 0.74 : 0.86), solo.height * (tall ? 0.8 : 0.98), 12));
+    // enquadramento com folga, como na referência: a peça ocupa ~60% da altura do palco
+    stage.setObject(wrap, new THREE.Vector3(solo.width, solo.height, 12), new THREE.Vector3(solo.width * (tall ? 0.9 : 1.15), solo.height * (tall ? 1.0 : 1.3), 12));
   }
   async function setMode(m: 'box' | 'piece') {
     if (current?.kind !== 'drop') return;

@@ -251,6 +251,8 @@ interface Spec {
   extras?: (ctx: { group: THREE.Group; fabric: THREE.Material; field: Field; mats: THREE.Material[]; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[]; warp?: (x: number, y: number) => THREE.Vector3; model?: Modelo; hung?: boolean }) => void;
   pocket?: P2[];
   cuffs?: P2[][];
+  /** Faixas de ribana na barra: [x0, y0, x1, y1] em cm. */
+  rib?: [number, number, number, number][];
   hoodLining?: boolean;
 }
 
@@ -266,36 +268,36 @@ function dobras(rnd: Rnd) {
 }
 
 function teeSpec(d: CDrop): Spec {
+  // camiseta oversized: corpo quadrado, ombro caído, manga curta e larga em diagonal, gola careca rasa, barra reta
+  // (o mesmo molde de tools/roupas/simular.py)
   const rnd = rng(seedOf(d.id + 'molde'));
   const drape = dobras(rnd);
-  const neckR: P2 = [7.8, 0];
-  const bottom = -61.6;
-  const hemPts = qcurve([20.6, -60.4], [10.5, -62.4], [0, -bottom * -1], 8);
-  hemPts[hemPts.length - 1] = [0, bottom];
-  const right: P2[] = [[23.8, -6.6], [29.8, -21.6], [21.9, -25.8], [20.1, -22.4], ...hemPts];
-  const scoop = qcurve(mirrorX(neckR), [0, -13.5], neckR, 16);
-  const contour = roundCorners(closeContour(neckR, right, scoop), 1.7);
+  const neckR: P2 = [8.6, 0];
+  const bottom = -67.6;
+  const hemPts = qcurve([25.6, -67.0], [13, -67.7], [0, bottom], 8);
+  const right: P2[] = [[27.0, -5.6], [35.5, -15.5], [31.0, -23.5], [25.3, -24.0], ...hemPts];
+  const scoop = qcurve(mirrorX(neckR), [0, -14], neckR, 16);
+  const contour = roundCorners(closeContour(neckR, right, scoop), 1.4);
   const T0 = 3.0, R = 7.5;
   const field: Field = (x, y, dd, side) => {
     const t = clamp(-y / -bottom, 0, 1), s = clamp(dd / R, 0, 1);
     const prof = Math.sqrt(1 - (1 - s) * (1 - s));
     const mask = smooth(0, 4.5, dd);
-    const flare = 1.3 * smooth(0.7, 1, t);
-    return T0 * (1 - 0.34 * t) * prof + (drape(x, y, bottom, side, 1.9) + flare) * mask;
+    return T0 * (1 - 0.34 * t) * prof + drape(x, y, bottom, side, 1.9) * mask;
   };
+  const sym = (l: P2[]) => [l, l.map(mirrorX)];
   return {
-    contour, neck: scoop, bottom, field, hangerTip: [22.8, -6.2],
-    hems: [
-      [hemPts.concat(hemPts.slice(0, -1).reverse().map(mirrorX)), 0.55],
-      [[[29.8, -21.6], [21.9, -25.8]], 0.5], [[[-29.8, -21.6], [-21.9, -25.8]], 0.5],
-    ],
+    contour, neck: scoop, bottom, field, hangerTip: [21.0, -3.8],
+    // barra e punho planos, só com a costura dupla (sem o tubo enrolado de antes)
+    hems: [],
     seams: [
-      [[8.4, -1.3], [23.3, -7.5]], [[-8.4, -1.3], [-23.3, -7.5]],
-      [[23.4, -7.6], [20.4, -22]], [[-23.4, -7.6], [-20.4, -22]],
-      [[-20.3, -58.2], [-10, -59.6], [0, -59.9], [10, -59.6], [20.3, -58.2]],
-      [[29.0, -23.3], [21.6, -27.2]], [[-29.0, -23.3], [-21.6, -27.2]],
+      ...sym([[9.0, -0.9], [26.6, -6.2]]),                          // ombro
+      ...sym([[26.4, -6.8], [25.0, -23.2]]),                        // cava do ombro caído
+      ...sym([[34.3, -16.4], [30.1, -22.6]]), ...sym([[33.6, -17.3], [29.5, -22.4]]),   // barra da manga
+      [[-25.3, -65.0], [-12, -65.6], [0, -65.7], [12, -65.6], [25.3, -65.0]],
+      [[-25.3, -65.8], [-12, -66.4], [0, -66.5], [12, -66.4], [25.3, -65.8]],
     ],
-    print: { at: [0, -23], size: d.motif === 'word' ? 32 : 26 },
+    print: { at: [0, -22], size: d.motif === 'word' ? 34 : 28 },
   };
 }
 
@@ -335,10 +337,9 @@ function hoodieSpec(d: CDrop): Spec {
   const cord = (k: number): P2[] => [[k * 3.4, -10.5], [k * 3.8, -17], [k * 3.6, -26]];
   return {
     contour, neck: scoop, bottom, field, hangerTip: [23.6, -6.3], hoodLining: true,
-    hems: [
-      [hemPts.concat(hemPts.slice(0, -1).reverse().map(mirrorX)), 0.9],
-      [[[32.0, -58.5], [25.8, -59.6]], 0.9], [[[-32.0, -58.5], [-25.8, -59.6]], 0.9],
-    ],
+    // punhos e barra em ribana (na textura), como num moletom de verdade: sem tubo enrolado
+    hems: [],
+    rib: [[-23.6, -60.4, 23.6, -67]],
     seams: [
       [[9.2, -0.6], [24.5, -7.6]], [[-9.2, -0.6], [-24.5, -7.6]],
       [[23.2, -9], [22.9, -26]], [[-23.2, -9], [-22.9, -26]],
@@ -373,13 +374,13 @@ function hoodieSpec(d: CDrop): Spec {
         const p = g.getAttribute('position');
         for (let i = 0; i < p.count; i++) {
           const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-          p.setXYZ(i, x * 11 * (1 - 0.2 * Math.max(0, -y)), y * 8.2, z * (z > 0 ? 4.2 : 4.4));
+          p.setXYZ(i, x * 10.5 * (1 - 0.2 * Math.max(0, -y)), y * 9.5, z * (z > 0 ? 2.6 : 4.0));
         }
         g.computeVertexNormals();
         const back = warp(0, -4);   // superfície das costas na altura da nuca
         // sem cabide (deitado na caixa) o capuz não fica em pé: desce para trás do decote
-        const mesh = new THREE.Mesh(g, hm1); mesh.position.set(0, hung ? -3.6 : -7.5, Math.min(back.z, 0) - 4.4);
-        mesh.rotation.x = -0.32; mesh.userData.ghost = true; group.add(mesh); meshes.push(mesh);
+        const mesh = new THREE.Mesh(g, hm1); mesh.position.set(0, hung ? -6.2 : -8.5, Math.min(back.z, 0) - 3.6);
+        mesh.rotation.x = -0.62;   // deitado para trás, apoiado nas costas: de lado vira um volume atrás da nuca mesh.userData.ghost = true; group.add(mesh); meshes.push(mesh);
         void model;
         return;
       }
@@ -427,23 +428,39 @@ function frontPrint(d: CDrop, s: Spec, box: Box, ppc: number) {
   const gr = g.createLinearGradient(0, 0, 0, c.height);
   gr.addColorStop(0, dark ? 'rgba(255,255,255,.035)' : 'rgba(255,255,255,.22)'); gr.addColorStop(1, 'rgba(0,0,0,.07)');
   g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
-  const seam = dark ? 'rgba(255,255,255,.2)' : 'rgba(0,0,0,.22)';
+  const seam = dark ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.13)';
   for (const l of s.seams) stitch(g, l, X, Y, ppc, seam);
   if (s.pocket) {
     g.save(); g.strokeStyle = dark ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.26)'; g.lineWidth = ppc * 0.16; g.lineJoin = 'round';
     g.beginPath(); s.pocket.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.stroke();
     g.restore();
   }
-  for (const cf of s.cuffs ?? []) {   // punho canelado
-    g.save(); g.strokeStyle = dark ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.18)'; g.lineWidth = ppc * 0.12;
-    const [[ax, ay], [bx, by]] = cf;
-    for (let i = 0; i <= 8; i++) { const t = i / 8; g.beginPath(); g.moveTo(X(ax + (bx - ax) * t), Y(ay + (by - ay) * t)); g.lineTo(X(ax + (bx - ax) * t + (ax > 0 ? 0.3 : -0.3)), Y(ay + (by - ay) * t - 4.4)); g.stroke(); }
-    g.restore();
-  }
+  ribbing(g, s, X, Y, ppc, dark);
   motif(g, d.motif, X(s.print.at[0]), Y(s.print.at[1]), s.print.size * ppc, d.ink, d.accent, d.color, rnd);
   // etiqueta de lavagem dentro da gola não aparece; no peito, um pequeno rótulo bordado só nas camisetas
   return tex(c);
 }
+/** Ribana: canelado fino (linhas claras e escuras alternadas) na barra e nos punhos, um pouco mais escuro. */
+function ribbing(g: CanvasRenderingContext2D, s: Spec, X: (x: number) => number, Y: (y: number) => number, ppc: number, dark: boolean) {
+  const hi = dark ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.5)', lo = dark ? 'rgba(0,0,0,.35)' : 'rgba(0,0,0,.13)';
+  g.save(); g.lineWidth = ppc * 0.16;
+  for (const [x0, y0, x1, y1] of s.rib ?? []) {
+    g.fillStyle = dark ? 'rgba(0,0,0,.18)' : 'rgba(0,0,0,.05)'; g.fillRect(Math.min(X(x0), X(x1)), Y(y0), Math.abs(X(x1) - X(x0)), Y(y1) - Y(y0));
+    for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x += 0.45) {
+      g.strokeStyle = Math.round(x / 0.45) % 2 ? hi : lo; g.beginPath(); g.moveTo(X(x), Y(y0)); g.lineTo(X(x), Y(y1)); g.stroke();
+    }
+    g.strokeStyle = lo; g.beginPath(); g.moveTo(X(x0), Y(y0)); g.lineTo(X(x1), Y(y0)); g.stroke();
+  }
+  for (const cf of s.cuffs ?? []) {   // punho canelado: segue a inclinação do punho
+    const [[ax, ay], [bx, by]] = cf, n = Math.round(Math.hypot(bx - ax, by - ay) / 0.45);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n; g.strokeStyle = i % 2 ? hi : lo;
+      g.beginPath(); g.moveTo(X(ax + (bx - ax) * t), Y(ay + (by - ay) * t)); g.lineTo(X(ax + (bx - ax) * t + (ax > 0 ? 0.3 : -0.3)), Y(ay + (by - ay) * t - 5)); g.stroke();
+    }
+  }
+  g.restore();
+}
+
 function backPrint(d: CDrop, s: Spec, box: Box, ppc: number) {
   const { c, g } = canvas(box.w * ppc, box.h * ppc);
   const X = (x: number) => (box.x1 - x) * ppc, Y = (y: number) => (box.y1 - y) * ppc;   // visto por trás: x espelhado
@@ -452,8 +469,9 @@ function backPrint(d: CDrop, s: Spec, box: Box, ppc: number) {
   const gr = g.createLinearGradient(0, 0, 0, c.height);
   gr.addColorStop(0, 'rgba(0,0,0,.0)'); gr.addColorStop(1, 'rgba(0,0,0,.1)');
   g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
-  const seam = dark ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.2)';
+  const seam = dark ? 'rgba(255,255,255,.11)' : 'rgba(0,0,0,.12)';
   for (const l of s.seams) stitch(g, l, X, Y, ppc, seam);
+  ribbing(g, s, X, Y, ppc, dark);
   // etiqueta
   g.fillStyle = dark ? 'rgba(235,232,224,.85)' : 'rgba(40,40,44,.7)'; g.fillRect(X(2.3), Y(-4.2), 4.6 * ppc, 3.2 * ppc);
   const bk = d.kind === 'hoodie' ? 0 : 1;
@@ -463,7 +481,7 @@ function backPrint(d: CDrop, s: Spec, box: Box, ppc: number) {
 
 /* ---------- cabide e gancho ---------- */
 
-const WOOD = '#7b5236';
+const WOOD = '#a0592f';   // madeira clara e quente, como o cabide da referência
 const RAIL_R = 0.9, WIRE = 0.3, RH = RAIL_R + WIRE + 0.08;
 /** Do eixo do trilho até o ombro da peça (a roupa começa abaixo do cabide). */
 const DROP = 6.6;
@@ -478,7 +496,7 @@ function hook(mats: THREE.Material[], geos: THREE.BufferGeometry[]) {
 }
 
 function hanger(mats: THREE.Material[], geos: THREE.BufferGeometry[], tip: P2, curve?: Modelo['hanger']) {
-  const wood = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.5, metalness: 0.05 }); mats.push(wood);
+  const wood = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.38, metalness: 0.05 }); mats.push(wood);
   const metal = new THREE.MeshStandardMaterial({ color: '#c8c9ce', metalness: 1, roughness: 0.3 }); mats.push(metal);
   const g = new THREE.Group();
   for (const k of [-1, 1]) {
@@ -612,8 +630,8 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
     // algodão: fosco, com o brilho aveludado de fibra nas bordas que viram para fora da luz (sheen)
     const dark = d.color < '#7';
     const cloth = (o: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial({
-      roughness: 0.93, bumpMap: wv, bumpScale: 0.5, sheen: dark ? 0.35 : 0.55, sheenRoughness: 0.75,
-      sheenColor: new THREE.Color(d.color).lerp(new THREE.Color('#ffffff'), dark ? 0.22 : 0.55), ...o,
+      roughness: 0.93, bumpMap: wv, bumpScale: 0.5, sheen: dark ? 0.35 : 0.25, sheenRoughness: 0.8,
+      sheenColor: new THREE.Color(d.color).lerp(new THREE.Color('#ffffff'), dark ? 0.22 : 0.35), ...o,
     });
     const fabricFront = cloth({ map: fmap, side: THREE.DoubleSide });
     const fabricBack = cloth({ map: bmap, side: THREE.DoubleSide });
@@ -631,7 +649,7 @@ export function buildPiece(d: CDrop, opts: PieceOpts = {}): Piece {
     const trim = cloth({ color: new THREE.Color(d.color).multiplyScalar(d.color < '#7' ? 1.25 : 0.9), roughness: 0.95, bumpScale: 0.8 }); mats.push(trim);
     const lift = (x: number, y: number) => (warp ? warp(x, y) : new THREE.Vector3(x, y, 0));
     const neckPts = spec.neck.map(([x, y]) => lift(x, y));
-    const collar = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(neckPts), 48, d.kind === 'hoodie' ? 0.95 : 0.8, 8); geos.push(collar);
+    const collar = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(neckPts), 48, d.kind === 'hoodie' ? 0.95 : 0.55, 8); geos.push(collar);
     const collarMesh = new THREE.Mesh(collar, trim); collarMesh.userData.ghost = true; garment.add(collarMesh); meshes.push(collarMesh);
     for (const [line, r] of spec.hems) {
       const g3 = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(densify(line).map(([x, y]) => lift(x, y)), false, 'centripetal'), Math.max(8, line.length * 6), r, 8); geos.push(g3);

@@ -52,13 +52,15 @@ def close_contour(neck_r, right, scoop):
     return [neck_r, *right, *left, mirror(neck_r), *scoop[1:-1]]
 
 def tee():
-    neck_r, bottom = (7.8, 0), -61.6
-    hem = qcurve((20.6, -60.4), (10.5, -62.4), (0, bottom), 8)
-    right = [(23.8, -6.6), (29.8, -21.6), (21.9, -25.8), (20.1, -22.4), *hem]
-    scoop = qcurve(mirror(neck_r), (0, -13.5), neck_r, 16)
-    return dict(contour=round_corners(close_contour(neck_r, right, scoop), 1.7), tip=(19.5, -4.8),
-                shoulder=[(neck_r[0], 0), (23.8, -6.6)], gap=1.0,
-                sleeve=((21.2, -23.0), math.radians(26), 18.5, 24.5))
+    """Camiseta oversized (como a da referência): corpo quadrado, ombro caído, manga curta e larga em diagonal,
+    gola careca rasa e barra reta."""
+    neck_r, bottom = (8.6, 0), -67.6
+    hem = qcurve((25.6, -67.0), (13, -67.7), (0, bottom), 8)
+    right = [(27.0, -5.6), (35.5, -15.5), (31.0, -23.5), (25.3, -24.0), *hem]
+    scoop = qcurve(mirror(neck_r), (0, -14), neck_r, 16)
+    return dict(contour=round_corners(close_contour(neck_r, right, scoop), 1.4), tip=(21.0, -3.8),
+                shoulder=[(neck_r[0], 0), (27.0, -5.6)], gap=1.0,
+                sleeve=((25.8, -22.0), math.radians(6), 24.5, 28.5))
 
 def hoodie():
     neck_r, bottom = (8.6, 0.6), -66
@@ -282,6 +284,18 @@ def relax(cos, faces, iters, k):
         cur = nxt
     return cur
 
+def relax_border(cos, nb, iters, k):
+    """Alisa só a costura (os nb primeiros vértices, em ordem ao longo do contorno): a borda fica limpa,
+    como uma barra costurada, sem os dentes que a simulação deixa onde frente e verso se encontram."""
+    cur = [c.copy() for c in cos]
+    for _ in range(iters):
+        nxt = cur[:]
+        for i in range(nb):
+            m = (cur[(i - 1) % nb] + cur[(i + 1) % nb]) * 0.5
+            nxt[i] = cur[i].lerp(m, k)
+        cur = nxt
+    return cur
+
 def to_three(v):
     return (v.x / M, v.z / M, -v.y / M)
 
@@ -292,11 +306,12 @@ def simulate(kind, seed, frames, preview=None):
     pin_group(ob, rest, spec)
     hanger(spec)
     heavy = kind == 'hoodie'
-    cloth(ob, mass=0.4 if heavy else 0.3, tension=20 if heavy else 15, bend=0.15 if heavy else 0.05)
+    cloth(ob, mass=0.4 if heavy else 0.35, tension=24, bend=0.3 if heavy else 0.22)   # algodão encorpado: dobra macia, sem murchar
     print(f'[{kind}] {len(ob.data.vertices)} vértices, {len(ob.data.polygons)} triângulos; simulando {frames} quadros…', flush=True)
     run(sc, frames)
     cos, faces = baked(ob)
     cos = relax(cos, faces, 2, 0.45)
+    cos = relax_border(cos, nb, 10, 0.5)
     out = {
         'kind': kind, 'seed': seed, 'hanger': [round(c, 3) for p in hanger_curve(spec) for c in p],
         'rest': [round(c, 1) for p in rest for c in p],
