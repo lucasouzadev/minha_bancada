@@ -10,15 +10,20 @@ test.describe('/jogos — biblioteca de jogos e cartas @flow', () => {
     await expect(folha).toBeVisible();
     await expect(page).toHaveURL(/\/jogos\/barco-do-vento$/);
     await expect(folha.getByRole('heading', { name: 'Barco do Vento' })).toBeVisible();
+    const canvas = page.locator('canvas.jg-palco3d');
+    await expect(canvas).toHaveCount(1);   // um canvas só, o mesmo na lista e na folha
+    await expect(canvas).toBeVisible();
     await folha.getByRole('button', { name: 'Ver a capa' }).click();
     await expect(folha.getByRole('button', { name: 'Ver a capa' })).toHaveAttribute('aria-pressed', 'true');
     await folha.locator('.jg-rolagem').evaluate((e) => { e.scrollTop = 600; });
-    await expect(folha).toHaveClass(/compacta/);
+    await expect(folha.locator('.jg-compacto strong')).toBeVisible();   // o título do cabeçalho já está lá desde o primeiro quadro
     await expectNoHorizontalScroll(page, 'folha do jogo');
     await page.keyboard.press('Escape');
     await expect(folha).toHaveCount(0);
     await expect(page).toHaveURL(/\/jogos$/);
     await expect(item).toBeFocused();
+    await expect(page.locator('canvas.jg-palco3d')).toBeHidden();   // sem modelo: o canvas único descansa escondido
+    await expect(page.getByRole('navigation', { name: 'Seções' })).not.toHaveClass(/fora/);
     void errors;
   });
 
@@ -28,6 +33,8 @@ test.describe('/jogos — biblioteca de jogos e cartas @flow', () => {
     await expect(visor).toBeVisible();
     await page.getByRole('navigation', { name: 'Cartas da coleção' }).getByRole('button', { name: 'Agressor das Pedras' }).click();
     await expect(page.getByRole('dialog', { name: 'Agressor das Pedras' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Agressor das Pedras' })).toBeVisible();   // depois de soltar, a carta sobe para a tela
+    await expect(page.locator('.jg-previa')).toHaveCSS('opacity', '0');
     await expect(page).toHaveURL(/arcanos-31$/);
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('dialog', { name: 'Abraço do Pântano' })).toBeVisible();
@@ -41,7 +48,8 @@ test.describe('/jogos — biblioteca de jogos e cartas @flow', () => {
     await page.getByRole('button', { name: 'Lista de desejos' }).click();
     await expect(page.getByRole('button', { name: 'Lista de desejos' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Fechar' }).click();
-    await page.getByRole('button', { name: 'Desejos' }).first().click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Desejos', exact: true }).first().click();
     await expect(page.getByRole('heading', { name: 'Desejos (1)' })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Hiato,/ })).toBeVisible();
     void errors;

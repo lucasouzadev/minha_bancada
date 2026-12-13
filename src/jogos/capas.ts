@@ -13,7 +13,7 @@ const FACE: Record<Console | 'carta', { w: number; h: number; spine: number }> =
 };
 export const proporcao = (i: Item) => { const f = FACE[i.tipo === 'jogo' ? i.console : 'carta']; return f.w / f.h; };
 
-const SANS = '"Inter", system-ui, sans-serif', MONO = '"JetBrains Mono", ui-monospace, monospace';
+const SANS = '"Barlow Condensed", system-ui, sans-serif', BODY = 'system-ui, -apple-system, "Segoe UI", sans-serif', MONO = BODY;
 
 function rng(seed: string) {
   let s = 2166136261;
@@ -116,7 +116,7 @@ function jogoFrente(jogo: Jogo) {
   let linhas = quebra(g, jogo.titulo.toUpperCase(), W * 0.88);
   if (linhas.length > 2) { size *= 0.8; g.font = `800 ${size}px ${SANS}`; linhas = quebra(g, jogo.titulo.toUpperCase(), W * 0.88); }
   linhas.forEach((l, k) => g.fillText(l, W * 0.06, H * 0.86 - (linhas.length - 1 - k) * size * 1.0));
-  g.font = `500 ${W * 0.042}px ${SANS}`; g.fillStyle = 'rgba(255,255,255,0.82)'; g.fillText(jogo.original, W * 0.06, H * 0.93);
+  g.font = `500 ${W * 0.042}px ${BODY}`; g.fillStyle = 'rgba(255,255,255,0.82)'; g.fillText(jogo.original, W * 0.06, H * 0.93);
   g.fillStyle = jogo.cores[2]; g.fillRect(W * 0.06, H * 0.955, W * 0.18, H * 0.006);
   return c;
 }
@@ -127,7 +127,7 @@ function jogoVerso(jogo: Jogo) {
   g.fillStyle = mix(jogo.cores[1], '#000000', 0.55); g.fillRect(0, 0, W, H);
   const topo = faixa(g, W, H, jogo);
   g.fillStyle = '#ffffff'; g.font = `800 ${W * 0.07}px ${SANS}`; g.fillText(jogo.titulo, W * 0.06, topo + H * 0.07);
-  g.font = `400 ${W * 0.032}px ${SANS}`; g.fillStyle = 'rgba(255,255,255,0.8)';
+  g.font = `400 ${W * 0.032}px ${BODY}`; g.fillStyle = 'rgba(255,255,255,0.8)';
   quebra(g, jogo.descricao, W * 0.88).slice(0, 6).forEach((l, k) => g.fillText(l, W * 0.06, topo + H * 0.13 + k * W * 0.046));
   for (let k = 0; k < 3; k++) {   // três "telas" do jogo
     const x = W * (0.06 + k * 0.302), y = H * 0.5, w = W * 0.278, hh = w * 0.75;
@@ -174,9 +174,9 @@ function cartaFrente(carta: Carta) {
   paisagem(g, 44, 110, W - 88, 400, carta.cores, carta.id);
   g.strokeStyle = 'rgba(0,0,0,0.6)'; g.lineWidth = 3; g.strokeRect(44, 110, W - 88, 400);
   barra(518, 46);
-  g.fillStyle = '#16131a'; g.font = `600 22px ${SANS}`; g.fillText(carta.linha, 56, 541);
+  g.fillStyle = '#16131a'; g.font = `600 22px ${BODY}`; g.fillText(carta.linha, 56, 541);
   g.fillStyle = mix(moldura, '#ffffff', 0.85); g.beginPath(); g.roundRect(44, 574, W - 88, 220, 8); g.fill();
-  g.fillStyle = '#1b1820'; g.font = `400 23px ${SANS}`; g.textBaseline = 'alphabetic';
+  g.fillStyle = '#1b1820'; g.font = `400 23px ${BODY}`; g.textBaseline = 'alphabetic';
   quebra(g, carta.texto, W - 130).slice(0, 7).forEach((l, k) => g.fillText(l, 62, 612 + k * 30));
   if (carta.forca) {
     g.fillStyle = mix(moldura, '#ffffff', 0.72); g.beginPath(); g.roundRect(W - 150, 776, 104, 46, 10); g.fill();
