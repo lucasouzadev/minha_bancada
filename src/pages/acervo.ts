@@ -148,7 +148,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const header = h('header', { class: 'top' },
     h('div', { class: 'brand' }, h('h1', {}, 'Bancada'), count),
     h('nav', { class: 'row-r', ariaLabel: 'Ações' },
-      h('a', { class: 'chip', href: demoMode ? '/' : '/?demo=1' }, demoMode ? 'Sair da demonstração' : 'Demonstração'),
+      demoMode ? h('a', { class: 'chip', href: '/' }, 'Sair da demonstração') : null,
       !demoMode ? h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit')) : null));
 
   const artImg = h('img', { class: 'art-img', alt: '', draggable: false });
@@ -381,7 +381,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     const R = freeRegion();
     const rw = Math.max(40, R.x1 - R.x0), rh = Math.max(40, R.y1 - R.y0);
     const gx = (R.x0 + R.x1) / 2, gy = (R.y0 + R.y1) / 2;
-    const maxW = Math.min(rw * (lidOn ? 0.96 : 0.84), 1100), maxH = Math.min(rh * (lidOn ? 0.92 : 0.84), 860);
+    const maxW = Math.min(rw * (lidOn ? 0.86 : 0.84), 1100), maxH = Math.min(rh * (lidOn ? 0.86 : 0.84), 860);
     const angles = lidOn ? [0] : [0, 0.4, 0.8, 1.2, Math.PI / 2];
     const rxv = lidOn ? 0.08 : 0.1, open = lidOn ? 1 : 0;
     const g = hero.group;

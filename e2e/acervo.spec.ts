@@ -257,7 +257,15 @@ test.describe('Acervo — funções @flow', () => {
     await openAcervo(page);
     await openBox(page, 'abismo');
     const drag = async (dy: number) => {
-      const b = (await sheet(page).getByRole('heading').boundingBox())!;
+      // mede só depois que a folha parou de deslizar (senão o toque cai fora dela)
+      const head = sheet(page).getByRole('heading');
+      let b = (await head.boundingBox())!;
+      for (let i = 0; i < 20; i++) {
+        await page.waitForTimeout(100);
+        const n = (await head.boundingBox())!;
+        if (Math.abs(n.y - b.y) < 0.5) break;
+        b = n;
+      }
       await page.mouse.move(b.x + b.width / 2, b.y + 4);
       await page.mouse.down();
       await page.mouse.move(b.x + b.width / 2, b.y + 4 + dy / 3, { steps: 5 });

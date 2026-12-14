@@ -9,13 +9,14 @@ export const lookOf = (i: Item) => ({
 });
 
 /**
- * Conteúdo da caixa de deck aberta: o maço em pé e a primeira carta, que sobe quando a tampa abre.
+ * Conteúdo da caixa de deck aberta: o maço em pé e a primeira carta, que sai pela abertura quando a tampa abre:
+ * pelo topo na caixa de tampa, pela frente na caixa de livro (a capa é a frente; o topo continua fechado).
  * Sem cartas, a caixa mostra o papel de seda (retorna undefined).
  */
 export function deckInside(items: Item[]): BoxOpts['inside'] {
   const copies = items.reduce((n, i) => n + i.quantity, 0);
   if (!items.length || !copies) return undefined;
-  return (w, h, d) => {
+  return (w, h, d, mode) => {
     const s = Math.min(1, (w * 0.94) / CARD_W, (h * 0.97) / CARD_H);
     const cw = CARD_W * s, ch = CARD_H * s;
     const group = new THREE.Group();
@@ -39,6 +40,14 @@ export function deckInside(items: Item[]): BoxOpts['inside'] {
       object: group,
       setOpen(v) {
         const k = ease(Math.max(0, Math.min(1, (v - 0.45) / 0.55)));
+        if (mode === 'book') {
+          // desliza para fora pela frente e, já livre da caixa, sobe um pouco e se inclina para quem olha
+          const out = ease(Math.min(1, k / 0.7)), up = ease(Math.max(0, (k - 0.55) / 0.45));
+          top.group.position.y = ch / 2 + up * ch * 0.1;
+          top.group.position.z = z0 + out * (d / 2 - z0 + 0.25);
+          top.group.rotation.x = -up * 0.1;
+          return;
+        }
         top.group.position.y = ch / 2 + k * ch * 0.62;
         top.group.position.z = z0 + k * Math.min(0.6, d * 0.3);
         top.group.rotation.x = -k * 0.12;
