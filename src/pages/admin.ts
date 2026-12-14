@@ -72,7 +72,6 @@ function keyGate(root: HTMLElement, done: () => void) {
     gate.remove(); done();
   } },
     h('p', { class: 'eyebrow' }, 'Bancada'), h('h2', {}, 'Editor'),
-    h('p', {}, 'A chave é o valor de ADMIN_KEY no servidor. Ela fica guardada somente nesta sessão do navegador.'),
     h('div', { class: 'key-in' }, key, peek), msg, enter, h('a', { class: 'txt', href: '/', 'data-link': true }, 'Voltar à bancada'));
   gate.append(form);
   root.append(gate);

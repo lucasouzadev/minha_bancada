@@ -7,7 +7,7 @@ export interface BoxOpts {
   inner: string; tissue: string;
   textures: Partial<Record<Face, THREE.Texture>>;
   /** Conteúdo no lugar do papel de seda (ex.: as cartas da caixa de deck), em cm do espaço interno. */
-  inside?: (w: number, h: number, d: number) => { object: THREE.Object3D; setOpen?(v: number): void; dispose?(): void };
+  inside?: (w: number, h: number, d: number, mode: OpenMode) => { object: THREE.Object3D; setOpen?(v: number): void; dispose?(): void };
 }
 export interface BuiltBox {
   group: THREE.Group;
@@ -51,7 +51,7 @@ export function buildBox(o: BoxOpts): BuiltBox {
   body.add(back, left, right, bottom);
 
   // papel de seda ou o conteúdo (cartas) apoiado no fundo
-  const inner = o.inside?.(w - 2 * t, h - 2 * t, d - 2 * t);
+  const inner = o.inside?.(w - 2 * t, h - 2 * t, d - 2 * t, o.openMode);
   if (inner) { inner.object.position.y = -(h / 2 - t); body.add(inner.object); }
   else {
     const tissueMat = new THREE.MeshStandardMaterial({ color: o.tissue, roughness: 1 });

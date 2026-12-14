@@ -38,6 +38,8 @@ test.describe('Painel: chave de admin @flow', () => {
     await page.goto('/admin');
     // sem conferir a chave ao abrir, o painel aparece; a primeira gravação é recusada
     const gate = page.getByTestId('admin-key');
+    // espera a página decidir (painel ou chave) antes de escolher o caminho
+    await expect(gate.or(page.getByTestId('hub'))).toBeVisible();
     if (!(await gate.isVisible())) {
       await row(page, 'Trovão').getByTestId('box-more').click();
       await dialog(page).getByTestId('toggle-published').click();

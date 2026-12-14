@@ -12,7 +12,9 @@ const card = (id: string, name: string): Card => ({ id, localId: id.slice(-3), n
 const item = (id: string, name: string, deckBoxId: string | null, quantity = 1): Item => ({
   id, card: card(`demo-${id}`, name), quantity, condition: 'NEAR_MINT', language: 'pt', finish: 'NORMAL', notes: null, deckBoxId, createdAt: now, updatedAt: now,
 });
-const items = [item('001', 'Sol nascente', 'aurora', 2), item('002', 'Jardim', 'aurora'), item('003', 'Onda', 'mare'), item('004', 'Horizonte', null)];
+const items = [item('001', 'Sol nascente', 'aurora', 2), item('002', 'Jardim', 'aurora'), item('005', 'Farol', 'aurora'), item('006', 'Brasa', 'aurora', 3),
+  item('007', 'Neblina', 'aurora'), item('008', 'Cometa', 'aurora'), item('009', 'Raiz', 'aurora', 2), item('003', 'Onda', 'mare'), item('010', 'Recife', 'mare'),
+  item('004', 'Horizonte', null)];
 const points = (cardId: string): PricePoint[] => ['2026-11-29', '2026-11-30', date].flatMap((day, index) => [
   { date: day, source: 'CARDMARKET', finish: 'NORMAL', currency: 'EUR', amount: Number(cardId.slice(-3)) + index / 2 },
   { date: day, source: 'TCGPLAYER', finish: 'NORMAL', currency: 'USD', amount: Number(cardId.slice(-3)) + 1 + index / 2 },

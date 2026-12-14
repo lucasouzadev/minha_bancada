@@ -3,7 +3,8 @@ import { Spring } from '../anim';
 import { adminKey, api, WAKE_EVENT, CARD_FINISH_LABEL, CONDITION_LABEL, SOURCE_LABEL, money, type Item, type PricePoint, type Value } from '../api';
 import { buildTextures, templateCanvas } from '../art';
 import { buildBox, type BuiltBox } from '../box';
-import { buildCard, safeImage } from '../card';
+import { buildCard, cardFace, safeImage } from '../card';
+import { createDock, type DockItem } from '../dock';
 import { deckInside, lookOf } from '../deck';
 import { emptyState } from '../empty';
 import { demoMode, demoPath } from '../demo-mode';
@@ -127,7 +128,10 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     h('div', { class: 'sh-row' }, h('div', { class: 'sh-tt' }, titleEl, metaEl), h('div', { class: 'pill-ctl' }, grab, h('span', { class: 'pill-sep', 'aria-hidden': 'true' }), closeBtn)),
     modes);
   const body = h('div', { class: 'sh-body', tabIndex: 0, role: 'region', ariaLabel: 'Detalhes' }, valueBox, aboutBox, itemsBox, fichaEl);
-  const foot = h('div', { class: 'sh-foot' }, shareBtn);
+  // rodapé: doca do deck (lista · trilho com lente · compartilhar), três peças de vidro; carta solta fica só com compartilhar
+  const listBtn = h('button', { class: 'ico glass dk-btn', type: 'button', ariaLabel: 'Cartas na caixa', 'data-tip': 'Cartas na caixa', 'data-testid': 'dock-list' }, icon('list', 20));
+  const foot = h('div', { class: 'sh-foot' }, listBtn, shareBtn);
+  shareBtn.classList.add('glass', 'dk-btn');
   const sheet = h('section', { class: 'sheet', 'data-testid': 'sheet', role: 'dialog', 'aria-labelledby': 'sheet-title', tabIndex: -1 }, head, body, foot, openBtn);
   openBtn.classList.add('lid-fab');   // "Abrir" fica acima da folha (só no modo Caixa, com a folha aberta)
   /* ---------- espaço da caixa: folha some, sobra a caixa com zoom, tampa e fundo ---------- */
@@ -144,7 +148,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   const header = h('header', { class: 'top' },
     h('div', { class: 'brand' }, h('h1', {}, 'Bancada'), count),
     h('nav', { class: 'row-r', ariaLabel: 'Ações' },
-      h('a', { class: 'chip', href: demoMode ? '/' : '/?demo=1' }, demoMode ? 'Sair da demonstração' : 'Demonstração'),
+      demoMode ? h('a', { class: 'chip', href: '/' }, 'Sair da demonstração') : null,
       !demoMode ? h('a', { class: 'ico', href: '/admin', 'data-link': true, ariaLabel: 'Editor', 'data-tip': 'Editor' }, icon('edit')) : null));
 
   const artImg = h('img', { class: 'art-img', alt: '', draggable: false });
@@ -175,6 +179,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       veil, heroCanvas, artView, sheet, boxBar, peekTab);
   if (calm) acervoEl.classList.add('calm');
   root.append(acervoEl);
+  const dock = createDock({ label: 'Caixa e cartas do deck', host: acervoEl, onPick: (i, from) => pickFromDock(i, from) });
+  foot.insertBefore(dock.rail, shareBtn);
   if (demoMode) acervoEl.append(h('p', { class: 'demo-notice', 'data-testid': 'demo-notice' }, 'Demonstração · peças e preços fictícios, somente leitura.'));
   groupRows();
 
@@ -285,6 +291,68 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   let peek = false, autoPeek = false, focus = false, zoomK = 1, zoomT = 1, mode: Mode = 'box';
   let heroTexP: Promise<Tex> | null = null;
 
+  /* ---------- doca do deck: a caixa e as cartas dela; a escolhida sobe para a tela (e a ficha vira a dela) ---------- */
+  let shownCard: Item | null = null, boxHero: BuiltBox | null = null, deckItems: Item[] = [], dragOff = 0;
+  const cardThing = (i: Item): Thing => ({ kind: 'card', key: i.id, name: i.card.name, tags: [], w: 63, h: 88, d: 1, item: i });
+  const cardArt = (i: Item) => {
+    const u = safeImage(i.card.imageUrl);
+    if (u) return { full: u, thumb: thumbOf(u) ?? u };
+    const d = cardFace(lookOf(i)).toDataURL('image/jpeg', 0.85); return { full: d, thumb: d };
+  };
+  /** Miniatura da caixa: a arte da frente redesenhada pequena (a textura pode ser canvas ou bitmap). */
+  function boxDockItem(s: Slot): DockItem {
+    const src = s.tex?.front?.image as CanvasImageSource & { width: number; height: number } | undefined;
+    let u: string;
+    if (src?.width) {
+      const c = document.createElement('canvas'); c.width = 360; c.height = Math.round(360 * src.height / src.width);
+      c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height); u = c.toDataURL('image/jpeg', 0.85);
+    } else u = cardFace({ name: s.it.name }).toDataURL('image/jpeg', 0.85);
+    return { label: `Caixa ${s.it.name}`, thumb: u, full: u };
+  }
+  function setupDock(s: Slot) {
+    shownCard = null; deckItems = []; acervoEl.classList.remove('card-shown');
+    const isBox = s.it.kind === 'box';
+    dock.rail.hidden = listBtn.hidden = !isBox;
+    if (!isBox) return;
+    const boxItem = boxDockItem(s);
+    dock.set([boxItem], 0);
+    cardsOf(s.it.key).then((items) => {
+      if (current !== s || closing) return;
+      deckItems = items;
+      dock.set([boxItem, ...items.map((i) => ({ label: `${i.card.name}${i.quantity > 1 ? `, ${i.quantity} cópias` : ''}`, ...cardArt(i) }))], 0);
+    }, () => undefined);
+  }
+  /** Troca o que está em tela (caixa ⇄ carta do deck). Com a prévia, o novo modelo nasce no lugar dela, de frente, e sobe. */
+  function pickFromDock(i: number, from: DOMRect | null) {
+    if (!current || closing || !hero || current.it.kind !== 'box') return;
+    const target = i === 0 ? null : deckItems[i - 1] ?? null;
+    if ((target?.id ?? null) === (shownCard?.id ?? null)) return;
+    if (focus) setFocus(false);
+    if (mode !== 'box') void setMode('box');
+    if (lidOn) setLidUi(false);
+    lid.snap(0);
+    B.scene.remove(hero.group);
+    if (shownCard) hero.dispose(); else boxHero = hero;
+    const next = target ? buildCard(lookOf(target)) : boxHero!;
+    if (!target) boxHero = null;
+    shownCard = target; hero = next; hero.setOpen(0); B.scene.add(hero.group);
+    acervoEl.classList.toggle('card-shown', !!target);
+    if (from && !calm) {
+      hx.snap(from.left + from.width / 2); hy.snap(from.top + from.height / 2);
+      hs.snap(from.height / (hero.size.y * B.ppc)); rx.snap(0); ry.snap(0);
+    } else { rx.snap(0.1); ry.snap(0); }
+    sc = 0; fitHero(); rx.t = 0.1; ry.t = target ? 0 : SHELF_POSE.ry * 0.6;
+    idleAt = performance.now() + 2600;
+    fillSheet(target ? cardThing(target) : current.it);
+    if (!calm) body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+    announce(target ? `Carta ${target.card.name}` : `Caixa ${current.it.name}`);
+  }
+  listBtn.onclick = () => {
+    if (shownCard) { dock.mark(0); pickFromDock(0, null); }
+    if (peek) setPeek(false);
+    requestAnimationFrame(() => body.scrollTo({ top: itemsBox.offsetTop - body.offsetTop, behavior: calm ? 'auto' : 'smooth' }));
+  };
+
   /** Região livre para a caixa aberta: acima da folha (folha embaixo) ou à esquerda dela (painel lateral). */
   function freeRegion() {
     const W = B.W, H = B.H, v = getComputedStyle(veil);
@@ -313,7 +381,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     const R = freeRegion();
     const rw = Math.max(40, R.x1 - R.x0), rh = Math.max(40, R.y1 - R.y0);
     const gx = (R.x0 + R.x1) / 2, gy = (R.y0 + R.y1) / 2;
-    const maxW = Math.min(rw * (lidOn ? 0.96 : 0.84), 1100), maxH = Math.min(rh * (lidOn ? 0.92 : 0.84), 860);
+    const maxW = Math.min(rw * (lidOn ? 0.86 : 0.84), 1100), maxH = Math.min(rh * (lidOn ? 0.86 : 0.84), 860);
     const angles = lidOn ? [0] : [0, 0.4, 0.8, 1.2, Math.PI / 2];
     const rxv = lidOn ? 0.08 : 0.1, open = lidOn ? 1 : 0;
     const g = hero.group;
@@ -572,7 +640,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     void showFace(FACE_ORDER[n]);
   }
   async function setMode(m: Mode, instant = false) {
-    if (!current || (closing && !instant) || mode === m || current.it.kind !== 'box') return;
+    if (!current || (closing && !instant) || mode === m || current.it.kind !== 'box' || shownCard) return;
     const tok = ++buildToken; mode = m;
     modeBtns.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
     acervoEl.dataset.mode = m;
@@ -645,6 +713,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     resetView();
     document.body.classList.add('locked');
     fillSheet(s.it);
+    setupDock(s);
     const it = s.it;
     hero = it.kind === 'box' ? buildBox({ ...it.drop, textures: s.tex! }) : buildCard(lookOf(it.item));
     B.scene.add(hero.group);
@@ -652,7 +721,8 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     hx.snap(p0.x); hy.snap(p0.y); hs.snap(k); rx.snap(SHELF_POSE.rx); ry.snap(SHELF_POSE.ry); lid.snap(0);
     s.box.group.visible = false; shelf.render();
     sc = 0; fitHero();
-    rx.t = 0.1; ry.t = calm ? 0 : -TAU;
+    // o modelo voa inteiro da prateleira para cima da folha (sem dar a volta), e a folha entra por baixo dele
+    rx.t = 0.1; ry.t = SHELF_POSE.ry * 0.6;
     idleAt = performance.now() + 1900;
     veil.classList.add('on'); heroCanvas.classList.add('live'); acervoEl.classList.add('open'); acervoEl.dataset.open = s.it.key;
     header.inert = rowsEl.inert = tagbar.inert = true; sheet.inert = false;
@@ -661,21 +731,27 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       sheet.classList.add('in');
       body.scrollTop = 0;
       sheet.focus({ preventScroll: true });
-    }, calm ? 0 : 140);
+    }, calm ? 0 : 60);
     // caixa: textura em alta e as cartas por dentro, trocadas quando chegarem
     if (it.kind !== 'box') { heroTexP = null; return; }
     heroTexP = buildTextures(it.drop, B.renderer.capabilities.getMaxAnisotropy(), 2048);
     void Promise.all([heroTexP, cardsOf(it.key).catch(() => [] as Item[])]).then(([t, items]) => {
       if (current !== s || !hero) { Object.values(t).forEach((x) => x!.dispose()); return; }
       const nb = buildBox({ ...it.drop, textures: t, inside: deckInside(items) });
+      heroTex = t;
+      if (shownCard && boxHero) { boxHero.dispose(); boxHero = nb; return; }   // uma carta está em tela: a caixa nova espera a vez
       nb.group.position.copy(hero.group.position); nb.group.rotation.copy(hero.group.rotation); nb.group.scale.copy(hero.group.scale);
       nb.setOpen(lid.x); B.scene.remove(hero.group); hero.dispose(); B.scene.add(nb.group); hero = nb;
-      heroTex = t;
     });
   }
 
   function beginClose() {
     if (!current || closing) return;
+    dock.hidePreview(); dragOff = 0;
+    if (shownCard && boxHero && hero) {   // a carta do deck volta para dentro da caixa, e é a caixa que desce para a prateleira
+      B.scene.remove(hero.group); hero.dispose(); hero = boxHero; boxHero = null; shownCard = null; B.scene.add(hero.group);
+      acervoEl.classList.remove('card-shown');
+    }
     closing = true; sheet.style.transform = ''; sheet.classList.remove('in', 'peek'); veil.classList.remove('on'); acervoEl.classList.remove('open');
     peekTab.hidden = true; resetView(true);
     header.inert = rowsEl.inert = tagbar.inert = false;
@@ -689,6 +765,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   }
   function finishClose() {
     const s = current!; B.scene.remove(hero!.group); hero!.dispose(); hero = null;
+    boxHero?.dispose(); boxHero = null; shownCard = null;
     if (heroTex) { Object.values(heroTex).forEach((t) => t!.dispose()); heroTex = null; }
     s.box!.group.visible = true; dirtyA = true;
     heroCanvas.classList.remove('live'); document.body.classList.remove('locked');
@@ -715,6 +792,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   };
   closeBtn.onclick = uiClose; veil.onclick = uiClose;
   const onKey = (e: KeyboardEvent) => {
+    if (e.defaultPrevented) return;   // a doca já tratou (setas na faixa)
     if (e.key === 'Escape') { if (focus) setFocus(false); else uiClose(); }
     // setas giram a caixa aberta (teclado)
     else if (!current && /^(Arrow(Left|Right|Up|Down)|Home|End)$/.test(e.key)) {
@@ -736,7 +814,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   addEventListener('keydown', onKey);
 
   const toggleLid = () => {
-    if (!hero || closing || mode !== 'box' || current?.it.kind !== 'box') return;
+    if (!hero || closing || mode !== 'box' || current?.it.kind !== 'box' || shownCard) return;
     setLidUi(!lidOn); lid.t = lidOn ? 1 : 0;
     if (lidOn) { ry.t = Math.round(ry.x / TAU) * TAU; rx.t = 0.08; }
     fitHero(); idleAt = performance.now() + 2500;
@@ -828,11 +906,13 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
     const d = peek || raw >= 0 ? raw : -Math.sqrt(-raw) * 2.2;
     sd.v = (d - sd.d) / Math.max(1, now - sd.t); sd.t = now; sd.d = d;
     sheet.style.transform = shift(d, sd.axis);
+    if (sd.axis === 'y') dragOff = d;
   });
   const sheetUp = () => {
     const g = sd; sd = null; sheet.classList.remove('drag');
     if (!g) return;
     sheet.style.transform = '';
+    if (dragOff) { hy.x += dragOff; dragOff = 0; refit(); }   // solta: a caixa sai de onde está e a mola leva ao lugar novo
     if (!g.axis) { if (peek && !g.onGrab) setPeek(false); return; }   // toque na faixa recolhida: abre (a alça tem o próprio clique)
     justDragged = true; setTimeout(() => { justDragged = false; }, 50);
     const down = g.d > 60 || (g.d > 20 && g.v > 0.6);
@@ -851,7 +931,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
       [hx, hy, hs, rx, ry, lid].forEach((s) => {
         if (drag?.moved && (s === rx || s === ry)) return; s.step(dt);
       });
-      const pw = B.toWorld(hx.x, hy.x);
+      const pw = B.toWorld(hx.x, hy.x + dragOff);   // dragOff: a caixa anda junto com a folha enquanto ela é arrastada
       zoomK += (zoomT - zoomK) * Math.min(1, dt * 10);
       hero.group.position.set(pw.x, pw.y, 0); hero.group.scale.setScalar(hs.x * zoomK);
       hero.group.rotation.set(rx.x, ry.x, 0); hero.setOpen(lid.x);
@@ -886,7 +966,7 @@ export async function acervoPage(root: HTMLElement): Promise<Page> {
   return {
     sync,
     cleanup() {
-      cancelAnimationFrame(raf); cancelAnimationFrame(refitRaf); sheetRO.disconnect(); removeEventListener('scroll', onScroll); removeEventListener('keydown', onKey);
+      cancelAnimationFrame(raf); cancelAnimationFrame(refitRaf); dock.dispose(); sheetRO.disconnect(); removeEventListener('scroll', onScroll); removeEventListener('keydown', onKey);
       document.body.classList.remove('locked'); shelf.dispose(); B.dispose();
     },
   };

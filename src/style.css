@@ -602,7 +602,8 @@ dialog.sheet-dlg[open]::backdrop{animation:fadein .25s var(--ease-out)}
 .fail{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px 16px;text-align:center;color:var(--fg-2)}
 .fail h1{font-size:22px;margin:4px 0 0;color:var(--fg)}
 .fail p{margin:0 0 8px;max-width:34ch;color:var(--mut)}
-.legal{position:relative;z-index:2;margin:-96px 0 0;padding:0 16px calc(28px + env(safe-area-inset-bottom));text-align:center;font-size:13px}
+.legal{position:absolute;left:0;right:0;bottom:0;z-index:2;margin:0;padding:0 16px calc(28px + env(safe-area-inset-bottom));text-align:center;font-size:13px}
+.acervo:has(>.demo-notice) .legal{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 @media (orientation:landscape) and (max-height:500px){.legal{margin-top:0}}
 .legal a{color:var(--mut);text-decoration:underline;text-underline-offset:3px;display:inline-block;padding:12px 8px;min-height:44px}
 .legal a:hover{color:var(--fg-2)}
@@ -731,3 +732,35 @@ dialog.sheet-dlg[open]::backdrop{animation:fadein .25s var(--ease-out)}
 .flat-footer{max-width:1080px;margin:28px auto;color:var(--mut);font-size:13px}
 .flat-footer a{display:inline-flex;min-height:44px;align-items:center;text-decoration:underline}
 @media(max-width:540px){.flat-detail{padding:16px}.flat-detail-head{gap:14px;align-items:flex-start}.flat-detail-head :is(.flat-card,.flat-box){width:84px;flex:none;margin:4px}.flat-page .top{align-items:flex-start}.flat-page .top .row-r{flex-wrap:wrap;justify-content:flex-end}.flat-page .top .chip{font-size:12px;padding:8px;min-height:44px}.flat-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.flat-tile{padding:12px}.flat-tile :is(.flat-card,.flat-box){width:92px;margin:8px}}
+
+/* ===== vidro + doca do deck (rodapé da folha) ===== */
+.glass{background:rgba(255,255,255,.1);-webkit-backdrop-filter:blur(20px) saturate(1.4);backdrop-filter:blur(20px) saturate(1.4);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 .5px rgba(255,255,255,.08)}
+.ico.dk-btn{width:44px;height:44px;flex:none;color:#fff;transition:transform .12s var(--ease-out),background-color .2s}
+.ico.dk-btn:active{transform:scale(.92);background-color:rgba(255,255,255,.18)}
+.sh-foot{gap:14px;justify-content:center}
+.dk-trilho{position:relative;flex:1;max-width:260px;height:44px;border-radius:22px}
+.dk-trilho[hidden]{display:none}
+.dk-lente{position:absolute;z-index:2;left:50%;top:50%;width:63px;height:50px;margin:-25px 0 0 -31.5px;border-radius:10px;
+  border:1.3px solid rgba(255,255,255,.55);box-shadow:0 0 14px rgba(255,255,255,.12);pointer-events:none}
+.dk-faixa{position:absolute;inset:0;display:flex;align-items:center;gap:1px;overflow-x:auto;scroll-snap-type:x mandatory;touch-action:pan-x;
+  border-radius:inherit;padding:0 calc(50% - 22px);
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent);mask-image:linear-gradient(90deg,transparent,#000 20%,#000 80%,transparent)}
+.dk-tira{flex:none;width:44px;height:44px;border:0;padding:0;background:none;display:grid;place-items:center;scroll-snap-align:center;opacity:.75;transition:opacity .15s}
+.dk-tira[aria-current="true"]{opacity:1}
+.dk-tira img{width:41px;height:31px;border-radius:6px;background:var(--raise);object-fit:cover;object-position:50% 28%;display:block;pointer-events:none}
+.dk-tira:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+/* prévia: carta inteira centrada acima da lente enquanto a faixa anda */
+.dk-previa{position:fixed;z-index:6;left:0;top:0;width:150px;aspect-ratio:63/88;border-radius:10px;overflow:hidden;opacity:0;pointer-events:none;
+  box-shadow:0 22px 34px rgba(0,0,0,.5);transform-origin:50% 100%;background:var(--raise)}
+.dk-previa.on{opacity:1}
+.dk-previa img{width:100%;height:100%;object-fit:cover;display:block}
+/* carta do deck em tela: sem modos/tampa da caixa */
+.acervo.card-shown .lid-fab{display:none}
+
+/* ===== ajustes da tela principal ===== */
+.count{white-space:nowrap}
+.top .chip{white-space:nowrap}
+@media (max-width:420px){.brand{flex-direction:column;align-items:flex-start;gap:4px}}
+/* o aviso da demonstração não cobre a ficha nem a doca: some enquanto uma caixa está aberta */
+.acervo.open>.demo-notice{opacity:0;transition:opacity .2s}
